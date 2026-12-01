@@ -65,7 +65,7 @@ public final class GpsCommand {
                         sendConfigMenu(ctx.getSource());
                         return 1;
                     })
-                    .then(Commands.literal("set")
+                    .then(Commands.literal("set").requires(src -> isOp(src))
                         .then(Commands.argument("key", StringArgumentType.word())
                             .then(Commands.argument("value", StringArgumentType.word())
                                 .executes(ctx -> {
@@ -501,27 +501,32 @@ public final class GpsCommand {
 
     private static void sendConfigMenu(CommandSourceStack source) {
         GpsConfig c = GpsConfig.getInstance();
+        boolean canEdit = isOp(source);
         MutableComponent text = Component.literal("\n§e=== Configurações do LumenGPS ===§r\n");
-        text.append(makeToggleRow("Modo Inteligente", "intelligentMode", c.intelligentMode));
-        text.append(makeToggleRow("Permitir Água", "allowWater", c.allowWater));
-        text.append(makeToggleRow("Permitir Lava", "allowLava", c.allowLava));
-        text.append(makeToggleRow("Waypoint de Morte", "enableDeathWaypoint", c.enableDeathWaypoint));
-        text.append(makeToggleRow("Pilar de Luz", "enableLightPillar", c.enableLightPillar));
-        text.append(makeToggleRow("Requer Bússola", "requireCompass", c.requireCompass));
-        text.append(makeToggleRow("Mostrar HUD (Actionbar)", "showHud", c.showHud));
-        text.append(makeToggleRow("Confirmar Sobrescrita", "confirmOverwrite", c.confirmOverwrite));
-        text.append(makeToggleRow("Rastreamento de Jogadores", "enablePlayerTracking", c.enablePlayerTracking));
+        text.append(makeToggleRow("Modo Inteligente", "intelligentMode", c.intelligentMode, canEdit));
+        text.append(makeToggleRow("Permitir Água", "allowWater", c.allowWater, canEdit));
+        text.append(makeToggleRow("Permitir Lava", "allowLava", c.allowLava, canEdit));
+        text.append(makeToggleRow("Waypoint de Morte", "enableDeathWaypoint", c.enableDeathWaypoint, canEdit));
+        text.append(makeToggleRow("Pilar de Luz", "enableLightPillar", c.enableLightPillar, canEdit));
+        text.append(makeToggleRow("Requer Bússola", "requireCompass", c.requireCompass, canEdit));
+        text.append(makeToggleRow("Mostrar HUD (Actionbar)", "showHud", c.showHud, canEdit));
+        text.append(makeToggleRow("Confirmar Sobrescrita", "confirmOverwrite", c.confirmOverwrite, canEdit));
+        text.append(makeToggleRow("Rastreamento de Jogadores", "enablePlayerTracking", c.enablePlayerTracking, canEdit));
         source.sendSuccess(() -> text, false);
     }
 
-    private static Component makeToggleRow(String label, String key, boolean current) {
+    private static Component makeToggleRow(String label, String key, boolean current, boolean canEdit) {
         String state = current ? "§aLIGADO " : "§cDESLIGADO ";
         MutableComponent row = Component.literal("§7- " + label + ": " + state + " ");
-        row.append(Component.literal("§e[Alternar]§r\n")
-            .withStyle(style -> style
-                .withClickEvent(new ClickEvent.RunCommand("/gps config set " + key + " " + !current))
-                .withHoverEvent(new HoverEvent.ShowText(Component.literal("Clique para alternar")))
-            ));
+        if (canEdit) {
+            row.append(Component.literal("§e[Alternar]§r\n")
+                .withStyle(style -> style
+                    .withClickEvent(new ClickEvent.RunCommand("/gps config set " + key + " " + !current))
+                    .withHoverEvent(new HoverEvent.ShowText(Component.literal("Clique para alternar")))
+                ));
+        } else {
+            row.append("\n");
+        }
         return row;
     }
 
