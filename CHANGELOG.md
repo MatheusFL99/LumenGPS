@@ -7,7 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.1.0] - 2026-12-01
+
+### Changed
+- Target Minecraft 26.3.x (Java 25, unobfuscated), Fabric API 0.168.0+26.3 and Gradle wrapper 9.6.0 with its distribution SHA256 pinned. Preserve the centralized Loom version (1.17.21) and compatible Loader minimum (0.19.3).
+- Declare the Java 25 runtime requirement and constrain Minecraft compatibility to the supported 26.3 minor line. Expand game/loader metadata from `gradle.properties`.
+- Keep existing waypoint/config JSON schemas and paths; no data migration is required by LumenGPS.
+
 ### Added
+- Optional dependency-free dedicated-server verification with synthetic players and a two-start persistence check, isolated from the distributed mod JAR.
 - **Server-Side Mod Migration**: The mod is now fully server-side. Clients running vanilla Minecraft can see the glowing particle trails and execute all commands without installing the mod locally.
 - **Offline Chunk Pathfinding**: Pathfinder now loads block data directly from the server's `.mca` region files asynchronously when calculating routes through unloaded/unexplored chunks.
 - **Server-Wide Waypoints (Global)**: OPs can define global waypoints using `/gps server add <name>` that any player can see, list, and navigate to.
@@ -17,6 +25,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Confirmation Prompts on Overwrite**: Prevents accidental waypoint overwrites with interactive prompt confirmation before replacing a waypoint name.
 
 ### Fixed
+- Restrict shared `/gps config set` mutations to OPs on the server; keep `/gps config` readable without toggle controls for non-OPs. This prevents players from overriding administrator-disabled tracking and other global policies.
+- Remove the metadata reference to an icon that is not present in the project.
 - Fixed an issue where the shortcut command `/gps <nome>` failed when the second parameter clashed with the new conflict resolution scope argument.
 - Fixed a static class initialization order issue in `ServerWaypointManager` that caused `NullPointerException` on server startup.
 

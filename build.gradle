@@ -1,5 +1,5 @@
 plugins {
-    id 'net.fabricmc.fabric-loom' version '1.17.0-alpha.8'
+    id 'net.fabricmc.fabric-loom' version "${loom_version}"
     id 'maven-publish'
 }
 
@@ -10,7 +10,7 @@ base {
     archivesName = project.archives_base_name
 }
 
-// Minecraft 26.1.x: game is unobfuscated — Java 21+ required, no Yarn, no remapping.
+// Minecraft 26.3: game is unobfuscated — Java 25 required, no Yarn, no remapping.
 java {
     toolchain {
         languageVersion = JavaLanguageVersion.of(25)
@@ -27,12 +27,12 @@ dependencies {
     // Minecraft — fabric-loom adds it automatically via 'minecraft'
     minecraft "com.mojang:minecraft:${project.minecraft_version}"
 
-    // Use standard 'implementation' for unobfuscated 26.1.x builds (no remapping).
+    // Use standard 'implementation' for unobfuscated 26.3 builds (no remapping).
     implementation "net.fabricmc:fabric-loader:${project.loader_version}"
     implementation "net.fabricmc.fabric-api:fabric-api:${project.fabric_api_version}"
 }
 
-// Standard jar task replaces remapJar for 26.1.x (no obfuscation = no remap step).
+// Standard jar task replaces remapJar for 26.3 (no obfuscation = no remap step).
 tasks.named('jar') {
     from('LICENSE') {
         rename { "${it}_${project.base.archivesName.get()}" }
@@ -46,8 +46,26 @@ tasks.withType(JavaCompile).configureEach {
 
 processResources {
     inputs.property 'version', project.version
+    inputs.property 'minecraft_version', project.minecraft_version
+    inputs.property 'loader_version', project.loader_version
 
     filesMatching('fabric.mod.json') {
-        expand 'version': project.version
+        expand 'version': project.version,
+               'minecraft_version': project.minecraft_version,
+               'loader_version': project.loader_version
     }
+}
+
+// Optional, dependency-free integration probe. Never included in the release JAR.
+sourceSets {
+    verification {
+        compileClasspath += sourceSets.main.output + sourceSets.main.compileClasspath
+    }
+}
+
+tasks.register('verificationJar', Jar) {
+    dependsOn tasks.named('verificationClasses')
+    archiveFileName = 'lumengps-verification.jar'
+    destinationDirectory = layout.buildDirectory.dir('verification')
+    from sourceSets.verification.output
 }

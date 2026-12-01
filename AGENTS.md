@@ -16,7 +16,7 @@ A **server-side Fabric mod** for Minecraft 26.2 that adds GPS waypoints and an A
   - The standard `jar` task is used, **not** `remapJar` (`build.gradle:36`).
   - There is no `mappings` block, no `yarn`, no `intermediary` — `minecraft` is a plain `implementation` dep.
   - Adding a Yarn/Intermediary layer would break the build. Don't.
-- Fabric Loom `1.17.0-alpha.8`.
+- Fabric Loom `1.17.21` (version in `gradle.properties`).
 - `gradle.properties` is the single source of truth for versions; bump there, not in `build.gradle`.
 
 ## Build & run (Windows / PowerShell)

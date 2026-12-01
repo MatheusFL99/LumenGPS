@@ -7,7 +7,6 @@
   "authors": ["Player"],
   "contact": {},
   "license": "MIT",
-  "icon": "assets/lumengps/icon.png",
   "environment": "*",
 
   "entrypoints": {
@@ -17,8 +16,9 @@
   "mixins": ["lumengps.mixins.json"],
 
   "depends": {
-    "fabricloader": ">=0.19.3",
+    "fabricloader": ">=${loader_version}",
     "fabric-api": "*",
-    "minecraft": ">=26.2"
+    "minecraft": "~${minecraft_version}",
+    "java": ">=25"
   }
 }
