@@ -2,6 +2,10 @@ package com.lumengps;
 
 import com.lumengps.data.GpsConfig;
 import com.lumengps.pathfinding.Pathfinder;
+import com.lumengps.navigation.DimensionNavigation.Purpose;
+import com.lumengps.navigation.NavigationNotice;
+import com.lumengps.navigation.NavigationRequests;
+import com.lumengps.navigation.NavigationRequests.Ticket;
 import net.minecraft.core.particles.ParticleTypes;
 import net.minecraft.core.particles.SimpleParticleType;
 import net.minecraft.network.chat.Component;
@@ -32,31 +36,71 @@ public final class ServerGpsManager {
     private static final long RECALC_INTERVAL_MS = 5_000;
 
     public record ActiveRoute(List<Vec3> route, String targetName, Vec3 targetPos, boolean isElytra, String style,
-                              UUID trackedPlayerUUID, long lastRecalcTime) {}
+                              UUID trackedPlayerUUID, long lastRecalcTime, Ticket request, Purpose purpose) {}
 
     private final Map<UUID, ActiveRoute> activeRoutes = new ConcurrentHashMap<>();
+    private final NavigationRequests requests = new NavigationRequests();
+    private final Map<UUID, Ticket> recalculating = new HashMap<>();
     private int tickCounter = 0;
 
     private ServerGpsManager() {}
 
-    public void setRoute(UUID playerId, List<Vec3> route, String targetName, Vec3 targetPos, boolean isElytra, String style) {
+    public Ticket beginRequest(ServerPlayer player) {
+        UUID playerId = player.getUUID();
+        clear(playerId);
+        return requests.begin(playerId, player.level().dimension().identifier().toString());
+    }
+
+    public boolean isCurrent(Ticket ticket, ServerPlayer player) {
+        return ticket != null && ticket.playerId().equals(player.getUUID())
+                && ((ServerLevel) player.level()).getServer().getPlayerList().getPlayer(player.getUUID()) == player
+                && requests.isCurrent(ticket, player.level().dimension().identifier().toString());
+    }
+
+    public void setRoute(Ticket ticket, ServerPlayer player, List<Vec3> route, String targetName,
+                         Vec3 targetPos, boolean isElytra, String style, Purpose purpose) {
+        if (!isCurrent(ticket, player)) return;
+        UUID playerId = ticket.playerId();
         if (route.isEmpty()) {
             clear(playerId);
         } else {
-            activeRoutes.put(playerId, new ActiveRoute(new ArrayList<>(route), targetName, targetPos, isElytra, style, null, 0));
+            activeRoutes.put(playerId, new ActiveRoute(new ArrayList<>(route), targetName, targetPos, isElytra, style,
+                    null, 0, ticket, purpose));
         }
     }
 
-    public void setTrackingRoute(UUID playerId, List<Vec3> route, String targetName, Vec3 targetPos, String style, UUID trackedPlayerUUID) {
+    public void setTrackingRoute(Ticket ticket, ServerPlayer player, List<Vec3> route, String targetName,
+                                 Vec3 targetPos, String style, UUID trackedPlayerUUID) {
+        if (!isCurrent(ticket, player)) return;
+        UUID playerId = ticket.playerId();
         if (route.isEmpty()) {
             clear(playerId);
         } else {
-            activeRoutes.put(playerId, new ActiveRoute(new ArrayList<>(route), targetName, targetPos, false, style, trackedPlayerUUID, System.currentTimeMillis()));
+            activeRoutes.put(playerId, new ActiveRoute(new ArrayList<>(route), targetName, targetPos, false, style,
+                    trackedPlayerUUID, System.currentTimeMillis(), ticket, Purpose.WAYPOINT));
         }
     }
 
     public void clear(UUID playerId) {
+        requests.invalidate(playerId);
+        recalculating.remove(playerId);
         activeRoutes.remove(playerId);
+    }
+
+    public void clearAll() {
+        requests.clearAll();
+        recalculating.clear();
+        activeRoutes.clear();
+    }
+
+    public void onDimensionChanged(ServerPlayer player) {
+        boolean hadRequest = requests.invalidate(player.getUUID());
+        clear(player.getUUID());
+        if (hadRequest) player.sendSystemMessage(notice(NavigationNotice.DIMENSION_CHANGED));
+    }
+
+    private static Component notice(NavigationNotice notice, Object... args) {
+        return Component.translatableWithFallback(notice.key(), notice.fallback(), args);
     }
 
     public boolean isActive(UUID playerId) {
@@ -80,7 +124,16 @@ public final class ServerGpsManager {
 
             ServerPlayer player = server.getPlayerList().getPlayer(playerId);
             if (player == null) {
-                // Player is offline, keep route or clear? Better to keep it until they reconnect.
+                clear(playerId);
+                continue;
+            }
+            if (!isCurrent(routeData.request(), player)) {
+                onDimensionChanged(player);
+                continue;
+            }
+            if (!routeData.purpose().canContinue(GpsConfig.getInstance().enableDimensionAssist)) {
+                clear(playerId);
+                player.sendSystemMessage(notice(NavigationNotice.STOPPED));
                 continue;
             }
 
@@ -94,14 +147,14 @@ public final class ServerGpsManager {
                 // Tracked player went offline
                 if (trackedPlayer == null) {
                     player.sendSystemMessage(Component.literal("§b[LumenGPS]§r Jogador '" + routeData.targetName() + "' ficou offline. Rota cancelada."));
-                    it.remove();
+                    clear(playerId);
                     continue;
                 }
 
                 // Tracked player changed dimension
                 if (!trackedPlayer.level().dimension().equals(player.level().dimension())) {
                     player.sendSystemMessage(Component.literal("§b[LumenGPS]§r Jogador '" + routeData.targetName() + "' mudou de dimensão. Rota cancelada."));
-                    it.remove();
+                    clear(playerId);
                     continue;
                 }
 
@@ -110,14 +163,23 @@ public final class ServerGpsManager {
 
                 // Recalculate path every 5 seconds
                 long now = System.currentTimeMillis();
-                if (now - routeData.lastRecalcTime() >= RECALC_INTERVAL_MS) {
+                if (now - routeData.lastRecalcTime() >= RECALC_INTERVAL_MS && !recalculating.containsKey(playerId)) {
                     Vec3 finalTargetPos = newTargetPos;
+                    Ticket ticket = routeData.request();
+                    recalculating.put(playerId, ticket);
                     Pathfinder.computeAsync(
                         world,
                         player.blockPosition(),
                         trackedPlayer.blockPosition(),
                         false,
                         result -> {
+                            recalculating.remove(playerId, ticket);
+                            if (!isCurrent(ticket, player)) return;
+                            ServerPlayer currentTarget = server.getPlayerList().getPlayer(routeData.trackedPlayerUUID());
+                            if (currentTarget != trackedPlayer || !currentTarget.level().dimension().equals(player.level().dimension())) {
+                                clear(playerId);
+                                return;
+                            }
                             if (!result.points().isEmpty()) {
                                 activeRoutes.put(playerId, new ActiveRoute(
                                     new ArrayList<>(result.points()),
@@ -126,7 +188,7 @@ public final class ServerGpsManager {
                                     false,
                                     routeData.style(),
                                     routeData.trackedPlayerUUID(),
-                                    System.currentTimeMillis()
+                                    System.currentTimeMillis(), ticket, Purpose.WAYPOINT
                                 ));
                             }
                         }
@@ -140,7 +202,7 @@ public final class ServerGpsManager {
                         false,
                         routeData.style(),
                         routeData.trackedPlayerUUID(),
-                        routeData.lastRecalcTime()
+                        routeData.lastRecalcTime(), routeData.request(), routeData.purpose()
                     ));
                 }
 
@@ -151,7 +213,7 @@ public final class ServerGpsManager {
                 if (playerPos.distanceToSqr(targetPos) <= 9.0) {
                     player.sendSystemMessage(Component.literal("§b[LumenGPS]§r §aVocê alcançou " + routeData.targetName() + "!§r"));
                     world.playSound(null, player.blockPosition(), SoundEvents.PLAYER_LEVELUP, SoundSource.PLAYERS, 0.5f, 1.0f);
-                    it.remove();
+                    clear(playerId);
                     continue;
                 }
 
@@ -188,16 +250,23 @@ public final class ServerGpsManager {
 
             // 1. Check Arrival
             if (targetPos != null && playerPos.distanceToSqr(targetPos) <= 49.0) { // 7 blocks radius
-                player.sendSystemMessage(Component.literal("§b[LumenGPS]§r §aVocê chegou ao seu destino!§r"));
-                world.playSound(null, player.blockPosition(), SoundEvents.PLAYER_LEVELUP, SoundSource.PLAYERS, 0.5f, 1.0f);
-                it.remove();
+                if (routeData.purpose().isFinalDestination()) {
+                    player.sendSystemMessage(Component.literal("§b[LumenGPS]§r §aVocê chegou ao seu destino!§r"));
+                    world.playSound(null, player.blockPosition(), SoundEvents.PLAYER_LEVELUP, SoundSource.PLAYERS, 0.5f, 1.0f);
+                } else {
+                    player.sendSystemMessage(notice(NavigationNotice.ARRIVED, routeData.targetName()));
+                }
+                clear(playerId);
                 continue;
             }
 
             // 2. HUD / Actionbar
             if (GpsConfig.getInstance().showHud && targetPos != null) {
                 int dist = (int) Math.round(Math.sqrt(playerPos.distanceToSqr(targetPos)));
-                player.connection.send(new net.minecraft.network.protocol.game.ClientboundSetActionBarTextPacket(Component.literal("§bLumenGPS: §e" + dist + "m §7(" + routeData.targetName() + ")")));
+                Component hud = routeData.purpose().isFinalDestination()
+                        ? Component.literal("§bLumenGPS: §e" + dist + "m §7(" + routeData.targetName() + ")")
+                        : notice(NavigationNotice.HUD, dist, routeData.targetName());
+                player.connection.send(new net.minecraft.network.protocol.game.ClientboundSetActionBarTextPacket(hud));
             }
 
             // 3. Advance route

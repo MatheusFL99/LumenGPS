@@ -8,6 +8,8 @@ import net.fabricmc.fabric.api.command.v2.CommandRegistrationCallback;
 import net.fabricmc.fabric.api.event.lifecycle.v1.ServerTickEvents;
 import net.fabricmc.fabric.api.networking.v1.ServerPlayConnectionEvents;
 import net.fabricmc.fabric.api.entity.event.v1.ServerLivingEntityEvents;
+import net.fabricmc.fabric.api.entity.event.v1.ServerEntityLevelChangeEvents;
+import net.fabricmc.fabric.api.event.lifecycle.v1.ServerLifecycleEvents;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.core.BlockPos;
 import org.slf4j.Logger;
@@ -37,6 +39,11 @@ public class LumenGPS implements ModInitializer {
             WaypointManager.unload(handler.player.getUUID());
             ServerGpsManager.getInstance().clear(handler.player.getUUID());
         });
+
+        ServerEntityLevelChangeEvents.AFTER_PLAYER_CHANGE_LEVEL.register((player, origin, destination) -> {
+            ServerGpsManager.getInstance().onDimensionChanged(player);
+        });
+        ServerLifecycleEvents.SERVER_STOPPED.register(server -> ServerGpsManager.getInstance().clearAll());
 
         // Death Waypoint Listener
         ServerLivingEntityEvents.AFTER_DEATH.register((entity, source) -> {

@@ -42,7 +42,7 @@ public final class ServerVerification implements ModInitializer {
     private static final UUID PLAYER = UUID.fromString("00000000-0000-0000-0000-000000000001");
     private static final UUID TARGET = UUID.fromString("00000000-0000-0000-0000-000000000002");
     private static final List<String> CONFIG_KEYS = List.of("enablePlayerTracking", "intelligentMode", "allowWater",
-            "allowLava", "enableDeathWaypoint", "enableLightPillar", "requireCompass", "showHud", "confirmOverwrite");
+            "allowLava", "enableDeathWaypoint", "enableLightPillar", "requireCompass", "showHud", "confirmOverwrite", "enableDimensionAssist");
     private final List<String> passed = new ArrayList<>();
     private final Capture output = new Capture();
     private final List<Packet<?>> packets = new ArrayList<>();
@@ -210,13 +210,13 @@ public final class ServerVerification implements ModInitializer {
         opCommand(server, "gps config");
         List<String> toggles = menuCommands();
         check(toggles.size() == CONFIG_KEYS.size() && CONFIG_KEYS.stream().allMatch(key -> toggles.stream()
-                .anyMatch(c -> c.startsWith("/gps config set " + key + " "))), "OP menu exposes all nine toggles");
+                .anyMatch(c -> c.startsWith("/gps config set " + key + " "))), "OP menu exposes all ten toggles");
         for (String toggle : toggles) verifyDeniedConfig(server, toggle.substring(1), "OP menu command " + toggle);
         command(server, "gps config");
         check(output.contains("Configurações") && !output.contains("[Alternar]") && menuCommands().isEmpty(),
                 "non-OP config menu is readable without mutation controls");
         check(output.messages.stream().map(Component::getString).mapToLong(s -> s.lines().filter(l -> l.contains("§7- ")).count()).sum()
-                == CONFIG_KEYS.size(), "non-OP config menu shows all nine current values");
+                == CONFIG_KEYS.size(), "non-OP config menu shows all ten current values");
 
         for (String key : CONFIG_KEYS) {
             Map<String, Boolean> before = configState();
@@ -272,7 +272,7 @@ public final class ServerVerification implements ModInitializer {
         return Map.of("intelligentMode", c.intelligentMode, "allowWater", c.allowWater, "allowLava", c.allowLava,
                 "enableDeathWaypoint", c.enableDeathWaypoint, "enableLightPillar", c.enableLightPillar,
                 "requireCompass", c.requireCompass, "showHud", c.showHud, "confirmOverwrite", c.confirmOverwrite,
-                "enablePlayerTracking", c.enablePlayerTracking);
+                "enablePlayerTracking", c.enablePlayerTracking, "enableDimensionAssist", c.enableDimensionAssist);
     }
 
     private Map<String, com.lumengps.data.Waypoint> globalState() {
