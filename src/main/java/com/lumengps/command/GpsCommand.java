@@ -7,6 +7,8 @@ import com.lumengps.data.ServerWaypointManager;
 import com.lumengps.pathfinding.PathResult;
 import com.lumengps.pathfinding.Pathfinder;
 import com.lumengps.ServerGpsManager;
+import com.lumengps.navigation.DimensionNavigation;
+import com.lumengps.navigation.NavigationNotice;
 import com.mojang.brigadier.CommandDispatcher;
 import com.mojang.brigadier.arguments.IntegerArgumentType;
 import com.mojang.brigadier.arguments.StringArgumentType;
@@ -21,6 +23,7 @@ import net.minecraft.network.chat.HoverEvent;
 import net.minecraft.network.chat.MutableComponent;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.server.level.ServerLevel;
+import net.minecraft.world.phys.Vec3;
 
 import java.util.List;
 import java.util.Optional;
@@ -83,6 +86,7 @@ public final class GpsCommand {
                                         case "showHud" -> config.showHud = val;
                                         case "confirmOverwrite" -> config.confirmOverwrite = val;
                                         case "enablePlayerTracking" -> config.enablePlayerTracking = val;
+                                        case "enableDimensionAssist" -> config.enableDimensionAssist = val;
                                     }
                                     config.save();
                                     sendConfigMenu(ctx.getSource());
@@ -512,12 +516,17 @@ public final class GpsCommand {
         text.append(makeToggleRow("Mostrar HUD (Actionbar)", "showHud", c.showHud, canEdit));
         text.append(makeToggleRow("Confirmar Sobrescrita", "confirmOverwrite", c.confirmOverwrite, canEdit));
         text.append(makeToggleRow("Rastreamento de Jogadores", "enablePlayerTracking", c.enablePlayerTracking, canEdit));
+        text.append(makeToggleRow(notice(NavigationNotice.CONFIG_LABEL), "enableDimensionAssist", c.enableDimensionAssist, canEdit));
         source.sendSuccess(() -> text, false);
     }
 
     private static Component makeToggleRow(String label, String key, boolean current, boolean canEdit) {
+        return makeToggleRow(Component.literal(label), key, current, canEdit);
+    }
+
+    private static Component makeToggleRow(Component label, String key, boolean current, boolean canEdit) {
         String state = current ? "§aLIGADO " : "§cDESLIGADO ";
-        MutableComponent row = Component.literal("§7- " + label + ": " + state + " ");
+        MutableComponent row = Component.literal("§7- ").append(label).append(": " + state + " ");
         if (canEdit) {
             row.append(Component.literal("§e[Alternar]§r\n")
                 .withStyle(style -> style
@@ -530,6 +539,10 @@ public final class GpsCommand {
         return row;
     }
 
+    private static Component notice(NavigationNotice notice, Object... args) {
+        return Component.translatableWithFallback(notice.key(), notice.fallback(), args);
+    }
+
     private static void sendHelp(CommandSourceStack source) {
         source.sendSuccess(() -> Component.literal("§b=== Ajuda do LumenGPS ===§r\n" +
                 "/gps add <nome> - Salvar waypoint na posição atual\n" +
@@ -538,7 +551,7 @@ public final class GpsCommand {
                 "/gps follow <jogador> - Rastrear jogador em tempo real\n" +
                 "/gps clear - Limpar rota atual\n" +
                 "/gps list - Listar waypoints\n" +
-                "/gps config - Abrir menu de configurações"), false);
+                "/gps config - Abrir menu de configurações\n").append(notice(NavigationNotice.HELP)), false);
     }
 
     private static int addWaypoint(CommandSourceStack source, String name, BlockPos pos, String dim, String style) {
@@ -629,19 +642,49 @@ public final class GpsCommand {
             }
 
             Waypoint wp = targetOpt.get();
-            if (!wp.dimension().equals(player.level().dimension().identifier().toString())) {
-                source.sendFailure(Component.literal(PREFIX + "Waypoint está em uma dimensão diferente (" + formatDim(wp.dimension()) + ")."));
+            ServerLevel level = (ServerLevel) player.level();
+            var border = level.getWorldBorder();
+            var plan = DimensionNavigation.plan(GpsConfig.getInstance().enableDimensionAssist,
+                    level.dimension().identifier().toString(), wp.dimension(),
+                    new DimensionNavigation.Point(wp.pos().getX(), wp.pos().getY(), wp.pos().getZ()), player.blockPosition().getY(),
+                    new DimensionNavigation.Limits(level.getMinY(), level.getMaxY(),
+                            border.getMinX(), border.getMaxX(), border.getMinZ(), border.getMaxZ()));
+            if (!plan.accepted()) {
+                NavigationNotice rejection = switch (plan.status()) {
+                    case DISABLED -> NavigationNotice.DISABLED;
+                    case UNSUPPORTED -> NavigationNotice.UNSUPPORTED;
+                    case OUT_OF_RANGE -> NavigationNotice.OUT_OF_RANGE;
+                    default -> throw new IllegalStateException("Unexpected navigation plan");
+                };
+                source.sendFailure(rejection == NavigationNotice.OUT_OF_RANGE ? notice(rejection)
+                        : notice(rejection, formatDim(wp.dimension())));
                 return 0;
             }
 
+            BlockPos goal = new BlockPos(plan.goal().x(), plan.goal().y(), plan.goal().z());
+            ServerGpsManager gps = ServerGpsManager.getInstance();
+            var ticket = gps.beginRequest(player);
+            if (!plan.purpose().isFinalDestination()) {
+                source.sendSuccess(() -> notice(NavigationNotice.ESTIMATE, name, goal.getX(), goal.getZ()), false);
+            }
             source.sendSuccess(() -> Component.literal(PREFIX + "Calculando rota..."), false);
             
-            Pathfinder.computeAsync((ServerLevel) player.level(), player.blockPosition(), wp.pos(), false, result -> {
+            Pathfinder.computeAsync(level, player.blockPosition(), goal, false, result -> {
+                if (!gps.isCurrent(ticket, player)) return;
+                if (!plan.purpose().canContinue(GpsConfig.getInstance().enableDimensionAssist)) {
+                    gps.clear(pid);
+                    source.sendFailure(notice(NavigationNotice.STOPPED));
+                    return;
+                }
                 if (result.points().isEmpty()) {
+                    gps.clear(pid);
                     source.sendFailure(Component.literal(PREFIX + "Não foi possível encontrar um caminho."));
                 } else {
-                    ServerGpsManager.getInstance().setRoute(pid, result.points(), name, result.points().get(result.points().size() - 1), false, wp.style());
-                    source.sendSuccess(() -> Component.literal(PREFIX + "Rota calculada! Siga as partículas."), false);
+                    Vec3 target = plan.purpose().isFinalDestination() ? result.points().get(result.points().size() - 1)
+                            : Vec3.atBottomCenterOf(goal);
+                    gps.setRoute(ticket, player, result.points(), name, target, false, wp.style(), plan.purpose());
+                    source.sendSuccess(() -> plan.purpose().isFinalDestination()
+                            ? Component.literal(PREFIX + "Rota calculada! Siga as partículas.") : notice(NavigationNotice.READY), false);
                 }
             });
 
@@ -751,6 +794,8 @@ public final class GpsCommand {
             }
 
             // Calculate path asynchronously
+            ServerGpsManager gps = ServerGpsManager.getInstance();
+            var ticket = gps.beginRequest(sender);
             source.sendSuccess(() -> Component.literal(PREFIX + "Calculando rota até " + targetName + "..."), false);
 
             Pathfinder.computeAsync(
@@ -759,11 +804,18 @@ public final class GpsCommand {
                 target.blockPosition(),
                 false,
                 result -> {
+                    if (!gps.isCurrent(ticket, sender)) return;
+                    if (source.getServer().getPlayerList().getPlayer(target.getUUID()) != target
+                            || !target.level().dimension().equals(sender.level().dimension())) {
+                        gps.clear(sender.getUUID());
+                        return;
+                    }
                     if (result.points().isEmpty()) {
+                        gps.clear(sender.getUUID());
                         source.sendFailure(Component.literal(PREFIX + "Não foi possível encontrar um caminho."));
                     } else {
-                        ServerGpsManager.getInstance().setTrackingRoute(
-                            sender.getUUID(),
+                        gps.setTrackingRoute(
+                            ticket, sender,
                             result.points(),
                             targetName,
                             result.points().get(result.points().size() - 1),

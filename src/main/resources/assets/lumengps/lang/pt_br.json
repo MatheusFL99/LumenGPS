@@ -46,5 +46,16 @@
   "lumengps.command.follow.self_track": "Você não pode rastrear a si mesmo.",
   "lumengps.command.follow.disabled": "Rastreamento de jogadores desabilitado neste servidor.",
   "lumengps.command.follow.dimension_mismatch": "Jogador está em uma dimensão diferente.",
-  "lumengps.command.help.follow": "§b/gps follow <jogador>§r - Rota para outro jogador em tempo real."
+  "lumengps.command.help.follow": "§b/gps follow <jogador>§r - Rota para outro jogador em tempo real.",
+  "lumengps.command.dimension_assist.estimate": "Estimativa de travessia para '%s': X %s / Z %s nesta dimensão. Nenhum portal ou passagem segura é garantido. Atravesse um portal manualmente e use /gps go novamente na dimensão do destino.",
+  "lumengps.command.dimension_assist.ready": "Rota para a estimativa de travessia calculada. Nenhum portal ou passagem segura é garantido.",
+  "lumengps.command.dimension_assist.arrived": "Você alcançou apenas a estimativa de travessia, não o waypoint '%s'. Nenhum portal ou passagem segura é garantido. Atravesse manualmente e use /gps go novamente.",
+  "lumengps.command.dimension_assist.hud": "LumenGPS: estimativa de travessia %sm (%s); portal/passagem segura não garantidos",
+  "lumengps.command.dimension_assist.disabled": "Waypoint está em uma dimensão diferente (%s). A assistência entre dimensões está desativada.",
+  "lumengps.command.dimension_assist.unsupported": "Waypoint está em uma dimensão diferente (%s). A assistência só oferece estimativas entre Overworld e Nether.",
+  "lumengps.command.dimension_assist.out_of_range": "A coordenada equivalente está fora dos limites ou da borda desta dimensão. Nenhuma rota de estimativa foi iniciada.",
+  "lumengps.command.dimension_assist.dimension_changed": "Dimensão alterada. Rota cancelada; use /gps go novamente para recalcular.",
+  "lumengps.command.dimension_assist.stopped": "Assistência entre dimensões desativada. Rota de estimativa cancelada.",
+  "lumengps.command.dimension_assist.help": "Assistência opcional Overworld/Nether (OP: /gps config set enableDimensionAssist true): estimativa 8:1, sem portal/passagem segura garantidos; atravesse manualmente e use /gps go novamente.",
+  "lumengps.command.dimension_assist.config_label": "Assistência entre Dimensões (estimativa 8:1)"
 }

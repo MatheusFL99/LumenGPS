@@ -46,5 +46,16 @@
   "lumengps.command.follow.self_track": "You cannot track yourself.",
   "lumengps.command.follow.disabled": "Player tracking is disabled on this server.",
   "lumengps.command.follow.dimension_mismatch": "Player is in a different dimension.",
-  "lumengps.command.help.follow": "§b/gps follow <player>§r - Route to another player in real-time."
+  "lumengps.command.help.follow": "§b/gps follow <player>§r - Route to another player in real-time.",
+  "lumengps.command.dimension_assist.estimate": "Crossing ESTIMATE for '%s': X %s / Z %s in this dimension. No portal or safe passage is guaranteed. Cross a portal manually and run /gps go again in the destination dimension.",
+  "lumengps.command.dimension_assist.ready": "Route to the crossing estimate calculated. No portal or safe passage is guaranteed.",
+  "lumengps.command.dimension_assist.arrived": "You reached only the crossing estimate, not waypoint '%s'. No portal or safe passage is guaranteed. Cross manually and run /gps go again.",
+  "lumengps.command.dimension_assist.hud": "LumenGPS: crossing estimate %sm (%s); portal/safe passage not guaranteed",
+  "lumengps.command.dimension_assist.disabled": "Waypoint is in a different dimension (%s). Dimension assistance is disabled.",
+  "lumengps.command.dimension_assist.unsupported": "Waypoint is in a different dimension (%s). Assistance only offers Overworld/Nether estimates.",
+  "lumengps.command.dimension_assist.out_of_range": "The equivalent coordinate is outside this dimension's limits or border. No estimate route was started.",
+  "lumengps.command.dimension_assist.dimension_changed": "Dimension changed. Route cancelled; run /gps go again to recalculate.",
+  "lumengps.command.dimension_assist.stopped": "Dimension assistance disabled. Estimate route cancelled.",
+  "lumengps.command.dimension_assist.help": "Optional Overworld/Nether assistance (OP: /gps config set enableDimensionAssist true): 8:1 estimate, no portal/safe passage guaranteed; cross manually and run /gps go again.",
+  "lumengps.command.dimension_assist.config_label": "Dimension Assistance (8:1 estimate)"
 }

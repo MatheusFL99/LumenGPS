@@ -56,12 +56,25 @@ processResources {
     }
 }
 
-// Optional, dependency-free integration probe. Never included in the release JAR.
+// Separate headless tests and optional integration probe; neither enters the release JAR.
 sourceSets {
+    unitTest {
+        compileClasspath += sourceSets.main.output + sourceSets.main.compileClasspath
+        runtimeClasspath += sourceSets.main.output + sourceSets.main.runtimeClasspath
+    }
     verification {
         compileClasspath += sourceSets.main.output + sourceSets.main.compileClasspath
     }
 }
+
+// Executes only pure Java/config/resource tests. Never starts a Minecraft client or server.
+tasks.register('unitTest', JavaExec) {
+    dependsOn tasks.named('unitTestClasses')
+    classpath = sourceSets.unitTest.runtimeClasspath
+    mainClass = 'com.lumengps.navigation.NavigationUnitTest'
+    workingDir = rootDir
+}
+tasks.named('check') { dependsOn tasks.named('unitTest') }
 
 tasks.register('verificationJar', Jar) {
     dependsOn tasks.named('verificationClasses')

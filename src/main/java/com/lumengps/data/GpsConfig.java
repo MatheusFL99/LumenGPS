@@ -14,7 +14,9 @@ import java.io.IOException;
  */
 public class GpsConfig {
     private static final Gson GSON = new GsonBuilder().setPrettyPrinting().create();
-    private static final File CONFIG_FILE = new File(FabricLoader.getInstance().getConfigDir().toFile(), "lumengps.json");
+    private static File configFile() {
+        return new File(FabricLoader.getInstance().getConfigDir().toFile(), "lumengps.json");
+    }
     private static GpsConfig instance;
 
     // --- Configuration Options ---
@@ -27,6 +29,7 @@ public class GpsConfig {
     public boolean showHud = true;
     public boolean confirmOverwrite = true;
     public boolean enablePlayerTracking = true;
+    public boolean enableDimensionAssist = false;
 
     private GpsConfig() {}
 
@@ -38,8 +41,9 @@ public class GpsConfig {
     }
 
     public static void load() {
-        if (CONFIG_FILE.exists()) {
-            try (FileReader reader = new FileReader(CONFIG_FILE)) {
+        File file = configFile();
+        if (file.exists()) {
+            try (FileReader reader = new FileReader(file)) {
                 instance = GSON.fromJson(reader, GpsConfig.class);
             } catch (IOException e) {
                 instance = new GpsConfig();
@@ -51,7 +55,7 @@ public class GpsConfig {
     }
 
     public void save() {
-        try (FileWriter writer = new FileWriter(CONFIG_FILE)) {
+        try (FileWriter writer = new FileWriter(configFile())) {
             GSON.toJson(this, writer);
         } catch (IOException e) {
             e.printStackTrace();

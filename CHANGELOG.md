@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.2.0] - 2026-12-02
+
+### Added
+- Opt-in `enableDimensionAssist` (default false, OP-only) for estimated Overworld/Nether crossing approaches. Convert destination X/Z into the current dimension with negative floor division and checked 8:1 multiplication; use current player height within build limits and reject out-of-border/range estimates.
+- Estimated-route chat/HUD/arrival messages with English/Portuguese resources and vanilla-client fallbacks. No portal discovery, creation, teleportation or safe-passage guarantee; players cross manually and run `/gps go` again.
+- Dependency-free headless Java tests connected to `check`/`build`, covering conversion/plans, bounds, intermediate arrival, request invalidation, legacy config and production config-menu rows. No game startup was used for this feature; manual validation remains pending.
+
+### Fixed
+- Fence pending and installed routes by request identity and origin dimension. Clear/replacement/disconnect/dimension change/server stop invalidate stale callbacks, including tracking recalculations; only one tracking recalculation per request is in flight. Cross-dimensional player tracking remains unsupported.
+
 ## [1.1.0] - 2026-12-01
 
 ### Changed
