@@ -101,6 +101,8 @@ The mod writes to **three different paths**:
 
 ## Build artifacts & git
 
+- Create and switch branches in the current repository directory with `git switch -c <branch>`. Use `git switch <branch>` for existing branches. Preserve local changes and keep the same checkout for delegated work.
+
 - `build/`, `.gradle/`, `run/`, `bin/`, `out/`, `.idea/`, `*.iml`, `.vscode/launch.json`, `features-futuras.md` are all gitignored.
 - `processResources` (`build.gradle:47`) substitutes `${version}` into `fabric.mod.json`. Don't hardcode a version there.
 
