@@ -107,6 +107,9 @@ public final class NavigationUnitTest {
         }
         check(!toNether.purpose().isFinalDestination(), "approach arrival is intermediate, never waypoint arrival");
         check(Purpose.WAYPOINT.isFinalDestination(), "normal arrival retains final-destination policy");
+        check(!Purpose.PORTAL_APPROACH.isFinalDestination(), "portal arrival remains intermediate");
+        check(!Purpose.PORTAL_APPROACH.canContinue(false) && Purpose.PORTAL_APPROACH.canContinue(true),
+                "portal route follows dimension assistance toggle");
         check(!Purpose.DIMENSION_APPROACH.canContinue(false), "OP disabling assist blocks pending/installed approaches");
         check(Purpose.DIMENSION_APPROACH.canContinue(true), "enabled approach may continue");
         check(Purpose.WAYPOINT.canContinue(false), "assist toggle does not stop same-dimension navigation/tracking");

@@ -1,4 +1,4 @@
-param([switch]$AcceptMinecraftEula)
+param([switch]$AcceptMinecraftEula, [switch]$Dimensions)
 
 $ErrorActionPreference = 'Stop'
 if (-not $AcceptMinecraftEula) {
@@ -51,9 +51,13 @@ pause-when-empty-seconds=-1
     [IO.File]::WriteAllText((Join-Path $runRoot 'config/lumengps.json'), '{"showHud":false,"allowLava":false,"enablePlayerTracking":true,"confirmOverwrite":true}')
     [IO.File]::WriteAllText((Join-Path $runRoot 'config/lumengps/waypoints/00000000-0000-0000-0000-000000000001.json'), '{"legacy":{"x":4,"y":-60,"z":4,"dimension":"minecraft:overworld","style":"soul"},"defaults":{"x":0,"y":-60,"z":0}}')
     [IO.File]::WriteAllText((Join-Path $runRoot 'config/lumengps/server_waypoints.json'), '{"legacyserver":{"x":8,"y":-60,"z":8,"dimension":"minecraft:overworld","style":"fire"}}')
-    foreach ($attempt in 1..2) {
-        if (Test-Path -LiteralPath (Join-Path $runRoot 'verification-result.txt')) { throw 'Unexpected stale verification result' }
+    $attempts = if ($Dimensions) { 1 } else { 1..2 }
+    $resultName = if ($Dimensions) { 'dimension-verification-result.txt' } else { 'verification-result.txt' }
+    $resultPath = Join-Path $runRoot $resultName
+    foreach ($attempt in $attempts) {
+        if (Test-Path -LiteralPath $resultPath) { throw 'Unexpected stale verification result' }
         $arguments = @('-Xms512M', '-Xmx2G', '-Dlumengps.verification=true')
+        if ($Dimensions) { $arguments += '-Dlumengps.verification.dimensions=true' }
         if ($attempt -eq 2) { $arguments += '-Dlumengps.verification.restarted=true' }
         $arguments += @('-jar', 'fabric-server-launch.jar', 'nogui')
         $process = Start-Process -FilePath (Get-Command java).Source -ArgumentList $arguments -WorkingDirectory $runRoot -WindowStyle Hidden -PassThru -RedirectStandardOutput (Join-Path $runRoot "stdout-$attempt.txt") -RedirectStandardError (Join-Path $runRoot "stderr-$attempt.txt")
@@ -61,9 +65,9 @@ pause-when-empty-seconds=-1
             if (-not $process.WaitForExit(240000)) { throw "Server timed out (PID $($process.Id))" }
             $process.Refresh()
             if ($process.ExitCode -ne 0) { throw "Server failed: $($process.ExitCode); see $runRoot" }
-            $result = Get-Content -LiteralPath (Join-Path $runRoot 'verification-result.txt') -Raw
+            $result = Get-Content -LiteralPath $resultPath -Raw
             if (-not $result.StartsWith('PASS ')) { throw "Verification failed: $result; see $runRoot" }
-            Move-Item -LiteralPath (Join-Path $runRoot 'verification-result.txt') -Destination (Join-Path $runRoot "result-$attempt.txt")
+            Move-Item -LiteralPath $resultPath -Destination (Join-Path $runRoot "result-$attempt.txt")
             Write-Output "Run $attempt : $($result.Split([char]10)[0])"
         } finally {
             if (-not $process.HasExited) { $process.Kill($true); $process.WaitForExit() }

@@ -4,6 +4,6 @@
   "version": "1.0.0",
   "name": "LumenGPS isolated server verification",
   "environment": "server",
-  "entrypoints": {"main": ["com.lumengps.verification.ServerVerification"]},
+  "entrypoints": {"main": ["com.lumengps.verification.ServerVerification", "com.lumengps.verification.DimensionVerification"]},
   "depends": {"lumengps": "*", "fabric-api": "*", "minecraft": "~26.3", "java": ">=25"}
 }

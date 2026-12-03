@@ -86,7 +86,10 @@ public final class GpsCommand {
                                         case "showHud" -> config.showHud = val;
                                         case "confirmOverwrite" -> config.confirmOverwrite = val;
                                         case "enablePlayerTracking" -> config.enablePlayerTracking = val;
-                                        case "enableDimensionAssist" -> config.enableDimensionAssist = val;
+                                        case "enableDimensionAssist" -> {
+                                            config.enableDimensionAssist = val;
+                                            if (!val) ServerGpsManager.getInstance().stopAssistance(ctx.getSource().getServer());
+                                        }
                                     }
                                     config.save();
                                     sendConfigMenu(ctx.getSource());
@@ -649,42 +652,36 @@ public final class GpsCommand {
                     new DimensionNavigation.Point(wp.pos().getX(), wp.pos().getY(), wp.pos().getZ()), player.blockPosition().getY(),
                     new DimensionNavigation.Limits(level.getMinY(), level.getMaxY(),
                             border.getMinX(), border.getMaxX(), border.getMinZ(), border.getMaxZ()));
+            ServerGpsManager gps = ServerGpsManager.getInstance();
+            // An invalid projection only rules out the fallback, not a nearby real portal.
+            if (plan.status() == DimensionNavigation.Status.APPROACH || plan.status() == DimensionNavigation.Status.OUT_OF_RANGE) {
+                boolean serverScope = scope == null ? personalOpt.isEmpty() : "server".equalsIgnoreCase(scope);
+                gps.startCrossing(player, name, serverScope, wp, plan.goal());
+                return 1;
+            }
             if (!plan.accepted()) {
                 NavigationNotice rejection = switch (plan.status()) {
                     case DISABLED -> NavigationNotice.DISABLED;
                     case UNSUPPORTED -> NavigationNotice.UNSUPPORTED;
-                    case OUT_OF_RANGE -> NavigationNotice.OUT_OF_RANGE;
                     default -> throw new IllegalStateException("Unexpected navigation plan");
                 };
-                source.sendFailure(rejection == NavigationNotice.OUT_OF_RANGE ? notice(rejection)
-                        : notice(rejection, formatDim(wp.dimension())));
+                source.sendFailure(notice(rejection, formatDim(wp.dimension())));
                 return 0;
             }
 
-            BlockPos goal = new BlockPos(plan.goal().x(), plan.goal().y(), plan.goal().z());
-            ServerGpsManager gps = ServerGpsManager.getInstance();
+            BlockPos goal = wp.pos();
             var ticket = gps.beginRequest(player);
-            if (!plan.purpose().isFinalDestination()) {
-                source.sendSuccess(() -> notice(NavigationNotice.ESTIMATE, name, goal.getX(), goal.getZ()), false);
-            }
             source.sendSuccess(() -> Component.literal(PREFIX + "Calculando rota..."), false);
             
             Pathfinder.computeAsync(level, player.blockPosition(), goal, false, result -> {
                 if (!gps.isCurrent(ticket, player)) return;
-                if (!plan.purpose().canContinue(GpsConfig.getInstance().enableDimensionAssist)) {
-                    gps.clear(pid);
-                    source.sendFailure(notice(NavigationNotice.STOPPED));
-                    return;
-                }
                 if (result.points().isEmpty()) {
                     gps.clear(pid);
                     source.sendFailure(Component.literal(PREFIX + "Não foi possível encontrar um caminho."));
                 } else {
-                    Vec3 target = plan.purpose().isFinalDestination() ? result.points().get(result.points().size() - 1)
-                            : Vec3.atBottomCenterOf(goal);
+                    Vec3 target = result.points().getLast();
                     gps.setRoute(ticket, player, result.points(), name, target, false, wp.style(), plan.purpose());
-                    source.sendSuccess(() -> plan.purpose().isFinalDestination()
-                            ? Component.literal(PREFIX + "Rota calculada! Siga as partículas.") : notice(NavigationNotice.READY), false);
+                    source.sendSuccess(() -> Component.literal(PREFIX + "Rota calculada! Siga as partículas."), false);
                 }
             });
 

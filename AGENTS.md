@@ -77,7 +77,7 @@ The mod writes to **three different paths**:
 - `/gps share <name>` sends a **rich chat message** with clickable `[Adicionar]` button. Uses `Component.literal` with `§` color codes and `ClickEvent.RunCommand` to let other players click to add the shared waypoint. Format is broadcast via `broadcastSystemMessage`.
 - `/gps go <name>` and `/gps share <name>` support a `scope` argument (`personal` or `server`). When both a personal and server waypoint share the same name and no scope is given, the player is prompted to choose.
 - `/gps server` subcommands (add, addcord, add_overwrite, remove, remove_confirm, list) manage global server waypoints. `add*` and `remove*` require op (`Permissions.COMMANDS_GAMEMASTER`).
-- Dimension mismatch (`/gps go` to a waypoint in a different dimension) returns an error rather than computing a path.
+- With `enableDimensionAssist` enabled, Overworld/Nether routes search for a nearby active portal in loaded chunks, fall back to an 8:1 estimate, and resume after changing to the destination dimension. Other dimension pairs and disabled assistance return a mismatch error. See `docs/dimension-navigation.md` for the search limits and continuation lifecycle.
 - Death waypoint (`enableDeathWaypoint`): auto-saves a waypoint named `death` with style `soul` at the player's position when health drops to 0.
 - `requireCompass` config flag: when true, `/gps go` requires a compass in main or off-hand.
 - `confirmOverwrite` config flag: when true (default), adding a waypoint with an existing name prompts the user to confirm before overwriting.
