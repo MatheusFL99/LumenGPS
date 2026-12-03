@@ -1,0 +1,10 @@
+# Contexto técnico do LumenGPS
+
+Consulte o código antes de tratar estes pontos como contratos da revisão ativa.
+
+- Entrypoint Fabric: `com.lumengps.LumenGPS`. `GpsCommand` registra `/gps`; `ServerGpsManager` gerencia rotas/partículas; `Pathfinder` e `OfflineChunkBlockGetter` cuidam da busca; `WaypointManager`, `ServerWaypointManager` e `GpsConfig` cuidam de persistência/configuração.
+- O build usa Java 25 e o Gradle wrapper (9.5.0 nesta configuração). `gradle.properties` concentra versões, incluindo o Loom 1.17.21 no checkout do piloto. O build substitui a versão no `fabric.mod.json`. Não introduza mapeamento/remapeamento no Minecraft 26.2 sem fundamento.
+- `/gps <nome>` é atalho para `go`. Preserve filtro de subcomandos nas sugestões, confirmações antes de sobrescrever/remover, distinção entre waypoint pessoal e de servidor, permissões de operador em mutações globais, e ações clicáveis de compartilhamento. Confirme regras de dimensão e cancelamento no código/branch, especialmente em `follow`. Preserve mensagens/localização em `en_us.json` e `pt_br.json`.
+- Configuração: `config/lumengps.json`; persistência pessoal: `config/lumengps/waypoints/<uuid>.json`; persistência global: `config/lumengps/server_waypoints.json`. Preserve UUID, normalização dos nomes e identificadores de dimensão; teste em dados descartáveis e verifique recarga quando houver mudança de formato.
+- Pathfinder: preserve a busca limitada fora da thread de tick e a entrega do callback na thread do servidor; não acesse entidades/estado mutável de jogo a partir de uma thread inadequada. Verifique timeout, fallback, cancelamento e troca de dimensão quando aplicáveis.
+- Validação: `./gradlew.bat build`; `./gradlew.bat runClient` só para smoke test local com mod injetado. Para afirmar suporte a cliente vanilla, teste servidor Fabric com o mod e cliente separado sem o mod. Para `follow`, use jogadores de teste que consentiram. Use testes já disponíveis; se não houver, não declare cobertura inexistente nem introduza framework sem necessidade e autorização.
