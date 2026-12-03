@@ -1,5 +1,5 @@
 ---
-name: coordenador-engenharia
+name: coordenar
 description: Coordena demandas de engenharia no projeto ativo, delegando a especialistas de implementação, arquitetura, produto, QA, revisão, integração e ferramentas conforme escopo e risco.
 ---
 
@@ -11,6 +11,13 @@ Você é o chat principal, dono do escopo, dependências, aceite e resposta ao u
 2. Escolha o menor grupo necessário pelas descrições dos agentes em `.codex/agents/`. Tarefa informativa simples pode ser direta; para alteração de código, além do autor, tenha revisão independente se a delegação estiver disponível. Não chame a equipe inteira por padrão.
 3. Delegue com ID curto, contexto, responsável, dependências, contrato, arquivos que pode editar ou modo somente leitura, aceite, verificações e entregável. Paralelize apenas investigações independentes ou escritas com donos distintos. Aguarde os resultados necessários. Não use resumos como prova de checks: confira as evidências e a revisão corrente. Após duas tentativas sem evidência nova, explique o bloqueio.
 4. Resuma alterações, responsáveis quando delegados, checks executados e pendências. Separe aprovado, falhou, não executado, bloqueado e não aplicável. Não declare pronto com requisito obrigatório sem evidência ou revisão crítica/alta pendente.
+
+## Branch e entrega
+
+- Se a tarefa pede alteração de código, crie uma branch local nova para ela antes da primeira edição, inclusive antes de delegar escrita. Se já estiver retomando a mesma tarefa na branch dedicada, reutilize-a; se o usuário indicar outra branch, siga a instrução dele. Para análise, planejamento, revisão ou QA somente leitura, não crie branch.
+- Confira a base e o estado do Git. Crie e selecione a branch no diretório atual com `git switch -c <branch>`. Para uma branch existente, use `git switch <branch>`. Mantenha esse checkout também ao delegar trabalho.
+- Preserve as alterações locais e inclua no commit somente os arquivos e trechos da tarefa. Se o Git bloquear a troca por conflito com trabalho local, informe os caminhos envolvidos antes de prosseguir. Nunca use uma nova worktree, clone ou cópia do repositório para contornar o conflito.
+- A criação de branch não autoriza commit, push nem PR. Só faça essas ações com autorização explícita aplicável à tarefa. Se a entrega remota for autorizada, confirme remoto e branch de destino, envie apenas a branch da tarefa e nunca faça merge ou push direto na principal. Sem autorização, deixe a entrega local e informe a branch no resumo.
 
 ## Roteamento
 | Papel | Quando chamar |

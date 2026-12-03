@@ -1,6 +1,6 @@
 # Piloto Codex no LumenGPS
 
-Abra **a raiz do LumenGPS** em uma nova sessão do Codex no VS Code e envie uma demanda normalmente. O chat principal é o Coordenador; os sete especialistas são definidos em `.codex/agents/`. A skill guarda o roteamento e o guia técnico concentra as regras do mod. O OpenBot, seus históricos e a configuração global não são alterados.
+Abra **a raiz do LumenGPS** em uma nova sessão do Codex no VS Code e use `$coordenar` antes da sua demanda. Com a skill, o chat principal atua como Coordenador; os sete especialistas são definidos em `.codex/agents/`. A skill guarda o roteamento e o guia técnico concentra as regras do mod. O OpenBot, seus históricos e a configuração global não são alterados.
 
 Teste de ponta a ponta, sem alterações no mod: “Como Coordenador de Engenharia, delegue a `qa_validacao` a proposta de checks manuais para confirmar a remoção de um waypoint pessoal e a `revisor_independente` a leitura independente do fluxo de confirmação. Rode em paralelo, só leitura, sem build. Consolide os dois resultados e identifique os especialistas que realmente rodaram.”
 
