@@ -56,6 +56,7 @@ public final class ServerVerification implements ModInitializer {
 
     @Override
     public void onInitialize() {
+        if (Boolean.getBoolean("lumengps.verification.dimensions")) return;
         // Refuse accidental use in a normal server, even if somebody copies this JAR.
         if (!Boolean.getBoolean("lumengps.verification")) {
             throw new IllegalStateException("Verification requires an isolated test server");

@@ -1,6 +1,12 @@
 package com.lumengps;
 
 import com.lumengps.data.GpsConfig;
+import com.lumengps.data.ServerWaypointManager;
+import com.lumengps.data.Waypoint;
+import com.lumengps.data.WaypointManager;
+import com.lumengps.navigation.DimensionNavigation.Point;
+import com.lumengps.navigation.LoadedPortalSearch;
+import net.minecraft.core.BlockPos;
 import com.lumengps.pathfinding.Pathfinder;
 import com.lumengps.navigation.DimensionNavigation.Purpose;
 import com.lumengps.navigation.NavigationNotice;
@@ -41,6 +47,18 @@ public final class ServerGpsManager {
     private final Map<UUID, ActiveRoute> activeRoutes = new ConcurrentHashMap<>();
     private final NavigationRequests requests = new NavigationRequests();
     private final Map<UUID, Ticket> recalculating = new HashMap<>();
+    private record Crossing(String name, boolean serverScope, Waypoint destination) {
+        boolean stillExists(UUID owner) {
+            var current = serverScope ? ServerWaypointManager.getInstance().getWaypoint(name)
+                    : WaypointManager.get(owner).getWaypoint(name);
+            return current.filter(destination::equals).isPresent();
+        }
+    }
+    private record Search(Ticket ticket, LoadedPortalSearch portals, Point estimate) {}
+
+    // Main-thread state. A crossing outlives its approach trail while the player enters the portal.
+    private final Map<UUID, Crossing> crossings = new HashMap<>();
+    private final LinkedHashMap<UUID, Search> searches = new LinkedHashMap<>();
     private int tickCounter = 0;
 
     private ServerGpsManager() {}
@@ -82,21 +100,112 @@ public final class ServerGpsManager {
     }
 
     public void clear(UUID playerId) {
+        crossings.remove(playerId);
+        searches.remove(playerId);
         requests.invalidate(playerId);
         recalculating.remove(playerId);
         activeRoutes.remove(playerId);
     }
 
     public void clearAll() {
+        crossings.clear();
+        searches.clear();
         requests.clearAll();
         recalculating.clear();
         activeRoutes.clear();
     }
 
+    public void startCrossing(ServerPlayer player, String name, boolean serverScope, Waypoint waypoint, Point estimate) {
+        Ticket ticket = beginRequest(player);
+        crossings.put(ticket.playerId(), new Crossing(name, serverScope, waypoint));
+        searches.put(ticket.playerId(), new Search(ticket,
+                new LoadedPortalSearch((ServerLevel) player.level(), player.blockPosition()), estimate));
+        player.sendSystemMessage(notice(NavigationNotice.SEARCHING));
+    }
+
+    private void advancePortalSearch(MinecraftServer server) {
+        if (searches.isEmpty()) return;
+        // One bounded slice per server tick, round-robin across all players.
+        var entry = searches.pollFirstEntry();
+        Search search = entry.getValue();
+        ServerPlayer player = server.getPlayerList().getPlayer(entry.getKey());
+        if (player == null || !isCurrent(search.ticket(), player)) return;
+        if (!search.portals().tick()) {
+            searches.put(entry.getKey(), search);
+            return;
+        }
+
+        Crossing crossing = crossings.get(entry.getKey());
+        var portal = search.portals().result();
+        BlockPos goal;
+        Purpose purpose;
+        if (portal.isPresent()) {
+            goal = portal.get();
+            purpose = Purpose.PORTAL_APPROACH;
+            player.sendSystemMessage(notice(NavigationNotice.PORTAL, crossing.name(), goal.getX(), goal.getY(), goal.getZ()));
+        } else if (search.estimate() != null) {
+            Point estimate = search.estimate();
+            goal = new BlockPos(estimate.x(), estimate.y(), estimate.z());
+            purpose = Purpose.DIMENSION_APPROACH;
+            player.sendSystemMessage(notice(NavigationNotice.ESTIMATE, crossing.name(), goal.getX(), goal.getZ()));
+        } else {
+            clear(entry.getKey());
+            player.sendSystemMessage(notice(NavigationNotice.OUT_OF_RANGE));
+            return;
+        }
+        computeCrossingLeg(player, search.ticket(), crossing, goal, purpose);
+    }
+
+    private void computeCrossingLeg(ServerPlayer player, Ticket ticket, Crossing crossing, BlockPos goal, Purpose purpose) {
+        Pathfinder.computeAsync((ServerLevel) player.level(), player.blockPosition(), goal, false, result -> {
+            if (!isCurrent(ticket, player)) return;
+            NavigationNotice failure = null;
+            if (!GpsConfig.getInstance().enableDimensionAssist) failure = NavigationNotice.STOPPED;
+            else if (!crossing.stillExists(ticket.playerId())) failure = NavigationNotice.MISSING;
+            else if (result.points().isEmpty()) failure = NavigationNotice.FAILED;
+            if (failure != null) {
+                clear(ticket.playerId());
+                player.sendSystemMessage(failure == NavigationNotice.MISSING ? notice(failure, crossing.name()) : notice(failure));
+                return;
+            }
+
+            setRoute(ticket, player, result.points(), crossing.name(), Vec3.atBottomCenterOf(goal),
+                    false, crossing.destination().style(), purpose);
+            if (purpose.isFinalDestination()) crossings.remove(ticket.playerId());
+            else player.sendSystemMessage(notice(NavigationNotice.READY));
+        });
+    }
+
+    public void stopAssistance(MinecraftServer server) {
+        for (UUID owner : List.copyOf(crossings.keySet())) {
+            clear(owner);
+            ServerPlayer player = server.getPlayerList().getPlayer(owner);
+            if (player != null) player.sendSystemMessage(notice(NavigationNotice.STOPPED));
+        }
+    }
+
     public void onDimensionChanged(ServerPlayer player) {
-        boolean hadRequest = requests.invalidate(player.getUUID());
-        clear(player.getUUID());
-        if (hadRequest) player.sendSystemMessage(notice(NavigationNotice.DIMENSION_CHANGED));
+        UUID owner = player.getUUID();
+        Crossing crossing = crossings.get(owner);
+        boolean hadRequest = requests.invalidate(owner);
+        clear(owner);
+        if (crossing == null) {
+            if (hadRequest) player.sendSystemMessage(notice(NavigationNotice.DIMENSION_CHANGED));
+            return;
+        }
+        String dimension = player.level().dimension().identifier().toString();
+        if (!GpsConfig.getInstance().enableDimensionAssist) {
+            player.sendSystemMessage(notice(NavigationNotice.STOPPED));
+        } else if (!dimension.equals(crossing.destination().dimension())) {
+            player.sendSystemMessage(notice(NavigationNotice.DIMENSION_CHANGED));
+        } else if (!crossing.stillExists(owner)) {
+            player.sendSystemMessage(notice(NavigationNotice.MISSING, crossing.name()));
+        } else {
+            Ticket ticket = beginRequest(player);
+            crossings.put(owner, crossing);
+            player.sendSystemMessage(notice(NavigationNotice.RESUMING, crossing.name()));
+            computeCrossingLeg(player, ticket, crossing, crossing.destination().pos(), Purpose.WAYPOINT);
+        }
     }
 
     private static Component notice(NavigationNotice notice, Object... args) {
@@ -108,6 +217,8 @@ public final class ServerGpsManager {
     }
 
     public void onServerTick(MinecraftServer server) {
+        if (!crossings.isEmpty() && !GpsConfig.getInstance().enableDimensionAssist) stopAssistance(server);
+        advancePortalSearch(server);
         if (activeRoutes.isEmpty()) return;
 
         tickCounter++;
@@ -249,14 +360,18 @@ public final class ServerGpsManager {
             Vec3 targetPos = routeData.targetPos();
 
             // 1. Check Arrival
-            if (targetPos != null && playerPos.distanceToSqr(targetPos) <= 49.0) { // 7 blocks radius
+            boolean portalApproach = routeData.purpose() == Purpose.PORTAL_APPROACH;
+            double arrivalRadiusSquared = portalApproach ? 2.25 : 49.0;
+            if (targetPos != null && playerPos.distanceToSqr(targetPos) <= arrivalRadiusSquared) {
                 if (routeData.purpose().isFinalDestination()) {
                     player.sendSystemMessage(Component.literal("§b[LumenGPS]§r §aVocê chegou ao seu destino!§r"));
                     world.playSound(null, player.blockPosition(), SoundEvents.PLAYER_LEVELUP, SoundSource.PLAYERS, 0.5f, 1.0f);
+                    clear(playerId);
                 } else {
-                    player.sendSystemMessage(notice(NavigationNotice.ARRIVED, routeData.targetName()));
+                    player.sendSystemMessage(notice(portalApproach ? NavigationNotice.PORTAL_ARRIVED : NavigationNotice.ARRIVED,
+                            routeData.targetName()));
+                    activeRoutes.remove(playerId);
                 }
-                clear(playerId);
                 continue;
             }
 
@@ -265,7 +380,7 @@ public final class ServerGpsManager {
                 int dist = (int) Math.round(Math.sqrt(playerPos.distanceToSqr(targetPos)));
                 Component hud = routeData.purpose().isFinalDestination()
                         ? Component.literal("§bLumenGPS: §e" + dist + "m §7(" + routeData.targetName() + ")")
-                        : notice(NavigationNotice.HUD, dist, routeData.targetName());
+                        : notice(portalApproach ? NavigationNotice.PORTAL_HUD : NavigationNotice.HUD, dist, routeData.targetName());
                 player.connection.send(new net.minecraft.network.protocol.game.ClientboundSetActionBarTextPacket(hud));
             }
 

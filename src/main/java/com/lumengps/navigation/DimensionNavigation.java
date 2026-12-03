@@ -9,7 +9,7 @@ public final class DimensionNavigation {
 
     public enum Status { DIRECT, APPROACH, DISABLED, UNSUPPORTED, OUT_OF_RANGE }
     public enum Purpose {
-        WAYPOINT, DIMENSION_APPROACH;
+        WAYPOINT, DIMENSION_APPROACH, PORTAL_APPROACH;
         public boolean isFinalDestination() { return this == WAYPOINT; }
         public boolean canContinue(boolean assistanceEnabled) { return isFinalDestination() || assistanceEnabled; }
     }
