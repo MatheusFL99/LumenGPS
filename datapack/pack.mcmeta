@@ -1,0 +1,13 @@
+{
+  "pack": {
+    "description": "LumenGPS • Java 26.2 – 26.3",
+    "min_format": [
+      107,
+      1
+    ],
+    "max_format": [
+      121,
+      0
+    ]
+  }
+}

@@ -2,6 +2,9 @@
 
 *Read this in other languages: [English](#english), [Português](#português)*
 
+**Vanilla Java 26.2 / 26.3:** [Standalone datapack / Datapack sem Fabric](docs/datapack.md).
+Use `/trigger gps` instead of `/gps`. Local routing only; no offline region access.
+
 ---
 
 <h2 id="english">🇬🇧 English</h2>

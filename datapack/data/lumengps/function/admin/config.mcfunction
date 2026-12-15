@@ -1,0 +1,21 @@
+tellraw @s {text:"[GPS] Administração • clique para alternar",color:"gold"}
+execute if score #intelligentMode lg.cfg matches 0 run tellraw @s {text:"intelligentMode: OFF",color:"red",click_event:{action:"run_command",command:"/function lumengps:admin/set {key:'intelligentMode',value:1}"}}
+execute if score #intelligentMode lg.cfg matches 1 run tellraw @s {text:"intelligentMode: ON",color:"green",click_event:{action:"run_command",command:"/function lumengps:admin/set {key:'intelligentMode',value:0}"}}
+execute if score #allowWater lg.cfg matches 0 run tellraw @s {text:"allowWater: OFF",color:"red",click_event:{action:"run_command",command:"/function lumengps:admin/set {key:'allowWater',value:1}"}}
+execute if score #allowWater lg.cfg matches 1 run tellraw @s {text:"allowWater: ON",color:"green",click_event:{action:"run_command",command:"/function lumengps:admin/set {key:'allowWater',value:0}"}}
+execute if score #allowLava lg.cfg matches 0 run tellraw @s {text:"allowLava: OFF",color:"red",click_event:{action:"run_command",command:"/function lumengps:admin/set {key:'allowLava',value:1}"}}
+execute if score #allowLava lg.cfg matches 1 run tellraw @s {text:"allowLava: ON",color:"green",click_event:{action:"run_command",command:"/function lumengps:admin/set {key:'allowLava',value:0}"}}
+execute if score #enableDeathWaypoint lg.cfg matches 0 run tellraw @s {text:"enableDeathWaypoint: OFF",color:"red",click_event:{action:"run_command",command:"/function lumengps:admin/set {key:'enableDeathWaypoint',value:1}"}}
+execute if score #enableDeathWaypoint lg.cfg matches 1 run tellraw @s {text:"enableDeathWaypoint: ON",color:"green",click_event:{action:"run_command",command:"/function lumengps:admin/set {key:'enableDeathWaypoint',value:0}"}}
+execute if score #enableLightPillar lg.cfg matches 0 run tellraw @s {text:"enableLightPillar: OFF",color:"red",click_event:{action:"run_command",command:"/function lumengps:admin/set {key:'enableLightPillar',value:1}"}}
+execute if score #enableLightPillar lg.cfg matches 1 run tellraw @s {text:"enableLightPillar: ON",color:"green",click_event:{action:"run_command",command:"/function lumengps:admin/set {key:'enableLightPillar',value:0}"}}
+execute if score #requireCompass lg.cfg matches 0 run tellraw @s {text:"requireCompass: OFF",color:"red",click_event:{action:"run_command",command:"/function lumengps:admin/set {key:'requireCompass',value:1}"}}
+execute if score #requireCompass lg.cfg matches 1 run tellraw @s {text:"requireCompass: ON",color:"green",click_event:{action:"run_command",command:"/function lumengps:admin/set {key:'requireCompass',value:0}"}}
+execute if score #showHud lg.cfg matches 0 run tellraw @s {text:"showHud: OFF",color:"red",click_event:{action:"run_command",command:"/function lumengps:admin/set {key:'showHud',value:1}"}}
+execute if score #showHud lg.cfg matches 1 run tellraw @s {text:"showHud: ON",color:"green",click_event:{action:"run_command",command:"/function lumengps:admin/set {key:'showHud',value:0}"}}
+execute if score #confirmOverwrite lg.cfg matches 0 run tellraw @s {text:"confirmOverwrite: OFF",color:"red",click_event:{action:"run_command",command:"/function lumengps:admin/set {key:'confirmOverwrite',value:1}"}}
+execute if score #confirmOverwrite lg.cfg matches 1 run tellraw @s {text:"confirmOverwrite: ON",color:"green",click_event:{action:"run_command",command:"/function lumengps:admin/set {key:'confirmOverwrite',value:0}"}}
+execute if score #enablePlayerTracking lg.cfg matches 0 run tellraw @s {text:"enablePlayerTracking: OFF",color:"red",click_event:{action:"run_command",command:"/function lumengps:admin/set {key:'enablePlayerTracking',value:1}"}}
+execute if score #enablePlayerTracking lg.cfg matches 1 run tellraw @s {text:"enablePlayerTracking: ON",color:"green",click_event:{action:"run_command",command:"/function lumengps:admin/set {key:'enablePlayerTracking',value:0}"}}
+execute if score #enableDimensionAssist lg.cfg matches 0 run tellraw @s {text:"enableDimensionAssist: OFF",color:"red",click_event:{action:"run_command",command:"/function lumengps:admin/set {key:'enableDimensionAssist',value:1}"}}
+execute if score #enableDimensionAssist lg.cfg matches 1 run tellraw @s {text:"enableDimensionAssist: ON",color:"green",click_event:{action:"run_command",command:"/function lumengps:admin/set {key:'enableDimensionAssist',value:0}"}}

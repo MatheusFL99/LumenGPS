@@ -1,0 +1,17 @@
+execute positioned ~ ~ ~-8 if loaded ~ ~ ~ if block ~ ~ ~ minecraft:nether_portal run function lumengps:route/portal
+execute positioned ~ ~ ~-7 if loaded ~ ~ ~ if block ~ ~ ~ minecraft:nether_portal run function lumengps:route/portal
+execute positioned ~ ~ ~-6 if loaded ~ ~ ~ if block ~ ~ ~ minecraft:nether_portal run function lumengps:route/portal
+execute positioned ~ ~ ~-5 if loaded ~ ~ ~ if block ~ ~ ~ minecraft:nether_portal run function lumengps:route/portal
+execute positioned ~ ~ ~-4 if loaded ~ ~ ~ if block ~ ~ ~ minecraft:nether_portal run function lumengps:route/portal
+execute positioned ~ ~ ~-3 if loaded ~ ~ ~ if block ~ ~ ~ minecraft:nether_portal run function lumengps:route/portal
+execute positioned ~ ~ ~-2 if loaded ~ ~ ~ if block ~ ~ ~ minecraft:nether_portal run function lumengps:route/portal
+execute positioned ~ ~ ~-1 if loaded ~ ~ ~ if block ~ ~ ~ minecraft:nether_portal run function lumengps:route/portal
+execute positioned ~ ~ ~ if loaded ~ ~ ~ if block ~ ~ ~ minecraft:nether_portal run function lumengps:route/portal
+execute positioned ~ ~ ~1 if loaded ~ ~ ~ if block ~ ~ ~ minecraft:nether_portal run function lumengps:route/portal
+execute positioned ~ ~ ~2 if loaded ~ ~ ~ if block ~ ~ ~ minecraft:nether_portal run function lumengps:route/portal
+execute positioned ~ ~ ~3 if loaded ~ ~ ~ if block ~ ~ ~ minecraft:nether_portal run function lumengps:route/portal
+execute positioned ~ ~ ~4 if loaded ~ ~ ~ if block ~ ~ ~ minecraft:nether_portal run function lumengps:route/portal
+execute positioned ~ ~ ~5 if loaded ~ ~ ~ if block ~ ~ ~ minecraft:nether_portal run function lumengps:route/portal
+execute positioned ~ ~ ~6 if loaded ~ ~ ~ if block ~ ~ ~ minecraft:nether_portal run function lumengps:route/portal
+execute positioned ~ ~ ~7 if loaded ~ ~ ~ if block ~ ~ ~ minecraft:nether_portal run function lumengps:route/portal
+execute positioned ~ ~ ~8 if loaded ~ ~ ~ if block ~ ~ ~ minecraft:nether_portal run function lumengps:route/portal

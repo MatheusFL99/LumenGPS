@@ -1,0 +1,8 @@
+function lumengps:open
+scoreboard players operation #slot lg.tmp = @s gps.remove
+execute if score #slot lg.tmp matches 10000 run scoreboard players set #scope lg.tmp 1
+execute if score #slot lg.tmp matches 10000 run scoreboard players set #slot lg.tmp 0
+execute unless score #slot lg.tmp matches 0..9999 run tellraw @s {text:"[GPS] Use um número de 1 a 9999.",color:"red"}
+execute if score #slot lg.tmp matches 0..9999 run function lumengps:wp/remove
+function lumengps:save with storage lumengps:io key
+scoreboard players set @s gps.remove 0
