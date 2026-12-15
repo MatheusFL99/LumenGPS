@@ -1,0 +1,24 @@
+{
+  "values": [
+    "#minecraft:air",
+    "#minecraft:climbable",
+    "#minecraft:wooden_doors",
+    "#minecraft:fence_gates",
+    "#minecraft:rails",
+    "#minecraft:crops",
+    "#minecraft:saplings",
+    "#minecraft:small_flowers",
+    "minecraft:short_grass",
+    "minecraft:tall_grass",
+    "minecraft:fern",
+    "minecraft:large_fern",
+    "minecraft:torch",
+    "minecraft:wall_torch",
+    "minecraft:soul_torch",
+    "minecraft:soul_wall_torch",
+    "minecraft:redstone_wire",
+    "minecraft:nether_portal",
+    "minecraft:sugar_cane",
+    "minecraft:snow"
+  ]
+}

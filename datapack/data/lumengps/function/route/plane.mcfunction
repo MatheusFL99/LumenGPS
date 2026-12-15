@@ -1,0 +1,9 @@
+execute positioned ~ ~-4 ~ run function lumengps:route/row
+execute positioned ~ ~-3 ~ run function lumengps:route/row
+execute positioned ~ ~-2 ~ run function lumengps:route/row
+execute positioned ~ ~-1 ~ run function lumengps:route/row
+execute positioned ~ ~ ~ run function lumengps:route/row
+execute positioned ~ ~1 ~ run function lumengps:route/row
+execute positioned ~ ~2 ~ run function lumengps:route/row
+execute positioned ~ ~3 ~ run function lumengps:route/row
+execute positioned ~ ~4 ~ run function lumengps:route/row
