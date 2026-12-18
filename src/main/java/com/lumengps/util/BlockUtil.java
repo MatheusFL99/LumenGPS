@@ -60,8 +60,8 @@ public final class BlockUtil {
 
         if (!fluid.isEmpty()) {
             // Check specific fluids
-            boolean isWater = fluid.is(net.minecraft.tags.FluidTags.WATER);
-            boolean isLava = fluid.is(net.minecraft.tags.FluidTags.LAVA);
+            boolean isWater = fluid.is(net.minecraft.world.level.material.Fluids.WATER);
+            boolean isLava = fluid.is(net.minecraft.world.level.material.Fluids.LAVA);
             
             if (isWater && allowWater) return true;
             if (isLava && allowLava) return true;
@@ -109,7 +109,7 @@ public final class BlockUtil {
      * Returns {@code true} if the block is water.
      */
     public static boolean isWater(BlockGetter world, BlockPos pos) {
-        return world.getBlockState(pos).getFluidState().is(net.minecraft.tags.FluidTags.WATER);
+        return world.getBlockState(pos).getFluidState().is(net.minecraft.world.level.material.Fluids.WATER);
     }
 
     /**

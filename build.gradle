@@ -10,7 +10,7 @@ base {
     archivesName = project.archives_base_name
 }
 
-// Minecraft 26.3: game is unobfuscated — Java 25 required, no Yarn, no remapping.
+// Minecraft 26.4.1: game is unobfuscated — Java 25 required, no Yarn, no remapping.
 java {
     toolchain {
         languageVersion = JavaLanguageVersion.of(25)
@@ -27,12 +27,12 @@ dependencies {
     // Minecraft — fabric-loom adds it automatically via 'minecraft'
     minecraft "com.mojang:minecraft:${project.minecraft_version}"
 
-    // Use standard 'implementation' for unobfuscated 26.3 builds (no remapping).
+    // Use standard 'implementation' for unobfuscated 26.4.1 builds (no remapping).
     implementation "net.fabricmc:fabric-loader:${project.loader_version}"
     implementation "net.fabricmc.fabric-api:fabric-api:${project.fabric_api_version}"
 }
 
-// Standard jar task replaces remapJar for 26.3 (no obfuscation = no remap step).
+// Standard jar task replaces remapJar for 26.4.1 (no obfuscation = no remap step).
 tasks.named('jar') {
     from('LICENSE') {
         rename { "${it}_${project.base.archivesName.get()}" }

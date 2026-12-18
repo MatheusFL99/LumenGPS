@@ -10,6 +10,7 @@ import net.fabricmc.fabric.api.event.lifecycle.v1.ServerLifecycleEvents;
 import net.fabricmc.fabric.api.event.lifecycle.v1.ServerTickEvents;
 import net.minecraft.commands.CommandSource;
 import net.minecraft.commands.CommandSourceStack;
+import net.minecraft.commands.ParseContext;
 import net.minecraft.core.BlockPos;
 import net.minecraft.network.Connection;
 import net.minecraft.network.chat.ClickEvent;
@@ -112,12 +113,7 @@ public final class ServerVerification implements ModInitializer {
                 .filter(c -> c.startsWith("/gps remove_confirm")).findFirst().orElseThrow();
         command(server, confirmation.substring(1));
         check(personal.getWaypoint("probe").isEmpty(), "actual clickable confirmation removes");
-        boolean denied = false;
-        try {
-            server.getCommands().getDispatcher().execute("gps server add forbidden", source.withPermission(PermissionSet.NO_PERMISSIONS));
-        } catch (com.mojang.brigadier.exceptions.CommandSyntaxException expected) {
-            denied = true;
-        }
+        boolean denied = denied(server, "gps server add forbidden");
         check(denied && global.getWaypoint("forbidden").isEmpty(), "global add denied without OP permission");
         opCommand(server, "gps server add globalprobe");
         check(global.getWaypoint("globalprobe").isPresent(), "global add with OP permission");
@@ -261,7 +257,7 @@ public final class ServerVerification implements ModInitializer {
 
     private boolean denied(MinecraftServer server, String command) throws Exception {
         try {
-            server.getCommands().getDispatcher().execute(command, source.withPermission(PermissionSet.NO_PERMISSIONS));
+            execute(server, command, source.withPermission(PermissionSet.NO_PERMISSIONS));
             return false;
         } catch (com.mojang.brigadier.exceptions.CommandSyntaxException expected) {
             return true;
@@ -317,14 +313,21 @@ public final class ServerVerification implements ModInitializer {
         return player;
     }
 
+    static void execute(MinecraftServer server, String command, CommandSourceStack source)
+            throws com.mojang.brigadier.exceptions.CommandSyntaxException {
+        // Keep syntax and permission failures observable by the negative tests.
+        server.getCommands().parseBox().parse(command, ParseContext.of(source))
+                .unpack().executeAll(source, (context, success, result) -> {});
+    }
+
     private void command(MinecraftServer server, String command) throws Exception {
         output.messages.clear();
-        server.getCommands().getDispatcher().execute(command, source);
+        execute(server, command, source);
     }
 
     private void opCommand(MinecraftServer server, String command) throws Exception {
         output.messages.clear();
-        server.getCommands().getDispatcher().execute(command, source.withPermission(PermissionSet.ALL_PERMISSIONS));
+        execute(server, command, source.withPermission(PermissionSet.ALL_PERMISSIONS));
     }
 
     private void check(boolean condition, String name) {

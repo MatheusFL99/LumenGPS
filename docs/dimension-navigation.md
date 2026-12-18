@@ -27,7 +27,7 @@ Player tracking remains subject to its existing same-dimension rules.
 
 ## Verification
 
-The repository currently pins Java 25 in `build.gradle`, Gradle 9.6.0 in the wrapper, and Minecraft 26.3 in `gradle.properties`. Existing dependency-free `unitTest` runs as part of `build`. The separate `verificationJar` contains the optional disposable-server probe and is excluded from the release JAR.
+The repository currently pins Java 25 in `build.gradle`, Gradle 9.9.2 in the wrapper, and Minecraft 26.4.1 in `gradle.properties`. Existing dependency-free `unitTest` runs as part of `build`. The separate `verificationJar` contains the optional disposable-server probe and is excluded from the release JAR.
 
 ```powershell
 .\gradlew.bat --no-daemon --console=plain build verificationJar

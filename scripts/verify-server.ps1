@@ -13,7 +13,6 @@ try {
     Get-Content gradle.properties | ForEach-Object {
         if ($_ -match '^([a-z_]+)=(.+)$') { $versions[$Matches[1]] = $Matches[2] }
     }
-    if ($versions.minecraft_version -ne '26.3') { throw 'This probe targets Minecraft 26.3.' }
     # Every invocation creates a NEW directory. Existing worlds/configs are never reused or removed.
     $runRoot = Join-Path $repoRoot ("build/verification/server-" + [guid]::NewGuid().ToString('N'))
     New-Item -ItemType Directory -Path (Join-Path $runRoot 'mods'), (Join-Path $runRoot 'config/lumengps/waypoints') -Force | Out-Null
@@ -22,7 +21,7 @@ try {
     $apiVersion = $versions.fabric_api_version
     $apiUrl = "https://maven.fabricmc.net/net/fabricmc/fabric-api/fabric-api/$apiVersion/fabric-api-$apiVersion.jar"
     Invoke-WebRequest $apiUrl -OutFile (Join-Path $runRoot 'mods/fabric-api.jar')
-    $launcherUrl = "https://meta.fabricmc.net/v2/versions/loader/26.3/$($versions.loader_version)/1.1.2/server/jar"
+    $launcherUrl = "https://meta.fabricmc.net/v2/versions/loader/$($versions.minecraft_version)/$($versions.loader_version)/1.1.2/server/jar"
     Invoke-WebRequest $launcherUrl -OutFile (Join-Path $runRoot 'fabric-server-launch.jar')
     @{
         apiUrl = $apiUrl

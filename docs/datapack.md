@@ -1,10 +1,10 @@
-# LumenGPS sem Fabric — Java Edition 26.2 e 26.3
+# LumenGPS sem Fabric — Java Edition 26.2 a 26.4.1
 
 O [datapack](../datapack) é independente do mod. Funciona no servidor vanilla ou em um mundo local, sem instalação no cliente. A interface é em português. Não é para Bedrock.
 
 ## Instalação
 
-1. Use o ZIP **lumengps-datapack-1.2.0.zip** gerado em `build/libs` ou copie a pasta [datapack](../datapack) inteira com o nome `lumengps`. Coloque **uma só** dessas opções em `<mundo>/datapacks/`. O arquivo `pack.mcmeta` deve estar na raiz do ZIP ou da pasta.
+1. Use o ZIP **lumengps-datapack-1.2.1.zip** gerado em `build/libs` ou copie a pasta [datapack](../datapack) inteira com o nome `lumengps`. Coloque **uma só** dessas opções em `<mundo>/datapacks/`. O arquivo `pack.mcmeta` deve estar na raiz do ZIP ou da pasta.
 2. Abra o mundo ou execute `/reload` como operador. Confira `/datapack list enabled`.
 3. Como jogador, abra **`/trigger gps`**. Para testar, salve sua posição com `/trigger gps.add set 1`, afaste-se mais de sete blocos e use `/trigger gps.go set 1`.
 
@@ -64,8 +64,9 @@ O segundo comando usa os três placares de coordenadas do operador. O painel alt
 
 ```powershell
 .\gradlew.bat datapackZip
-.\scripts\verify-datapack.ps1 -Version 26.3 -DatapackPath build/libs/lumengps-datapack-1.2.0.zip
-.\scripts\verify-datapack.ps1 -Version 26.2 -DatapackPath build/libs/lumengps-datapack-1.2.0.zip
+.\scripts\verify-datapack.ps1 -Version 26.4.1 -DatapackPath build/libs/lumengps-datapack-1.2.1.zip
+.\scripts\verify-datapack.ps1 -Version 26.3 -DatapackPath build/libs/lumengps-datapack-1.2.1.zip
+.\scripts\verify-datapack.ps1 -Version 26.2 -DatapackPath build/libs/lumengps-datapack-1.2.1.zip
 ```
 
 O build normal também produz o ZIP. O [teste](../scripts/verify-datapack.ps1) requer Java 25, o JAR vanilla da versão no cache do Loom e a [EULA](https://aka.ms/MinecraftEULA) previamente aceita em `run/eula.txt`. Usa mundos descartáveis em `build/verification`, loopback, porta dinâmica e suportes de armadura. Não aceita a EULA automaticamente.
