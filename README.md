@@ -2,7 +2,7 @@
 
 *Read this in other languages: [English](#english), [Português](#português)*
 
-**Vanilla Java 26.2 / 26.3:** [Standalone datapack / Datapack sem Fabric](docs/datapack.md).
+**Vanilla Java 26.2 – 26.4.1:** [Standalone datapack / Datapack sem Fabric](docs/datapack.md).
 Use `/trigger gps` instead of `/gps`. Local routing only; no offline region access.
 
 ---
@@ -55,19 +55,19 @@ All commands are under the `/gps` root. The mod uses the Fabric command API, off
 
 ### 🛠️ How to Install (Servers)
 
-1. Install [Fabric Loader](https://fabricmc.net/use/installer/) on your server compatible with Minecraft **26.3**.
-2. Download [Fabric API](https://modrinth.com/mod/fabric-api) (version compatible with 26.3).
+1. Install [Fabric Loader](https://fabricmc.net/use/installer/) on your server compatible with Minecraft **26.4.1**.
+2. Download [Fabric API](https://modrinth.com/mod/fabric-api) (version compatible with 26.4.1).
 3. Place the Fabric API `.jar` and the LumenGPS `.jar` in your server's `mods` folder.
 4. Start the server and enjoy! Players can connect with vanilla clients and use all features.
 
 ### 💻 Development (Developers)
 
-LumenGPS is built using modern modding tools from the Fabric ecosystem for Minecraft 26.3 (*unobfuscated* code).
+LumenGPS is built using modern modding tools from the Fabric ecosystem for Minecraft 26.4.1 (*unobfuscated* code).
 
 #### Prerequisites
 - **Java 25** (JDK)
-- Minecraft 26.3 (configured in Gradle)
-- Gradle **9.6.0** via the checked-in wrapper; Fabric Loom **1.17.21**, Loader **0.19.3** and Fabric API **0.168.0+26.3**.
+- Minecraft 26.4.1 (configured in Gradle)
+- Gradle **9.9.2** via the checked-in wrapper; Fabric Loom **1.20.1**, Loader **0.20.1** and Fabric API **0.170.0+26.4.1**.
 
 #### Setup
 1. Clone the repository:
@@ -98,8 +98,8 @@ After reading the [Minecraft EULA](https://aka.ms/MinecraftEULA), run:
 ```
 This builds the release JAR and a separate verification-only mod, downloads the official Fabric server launcher/API, and runs a new server twice on `127.0.0.1:25585`. Worlds, config fixtures and logs stay under a new `build/verification/server-<id>/` directory; both processes stop automatically. It checks command handlers with synthetic players, all ten config keys and six global admin endpoints, non-OP denial without memory/file mutation, OP save/reload, read-only menus, asynchronous routes, timed tracking recalculation, dimension/disconnect cleanup, confirmation and persistence across restart. It does not check real client connections, clickable chat rendering, visible particles or real player movement; those still require an in-game test. No testing framework is installed and the verification mod is never included in the release JAR.
 
-#### Updating from 26.2
-Back up your world and the entire server `config/` directory before upgrading Minecraft. LumenGPS **1.2.0** targets **26.3.x**; replace the old mod and Fabric API JARs rather than keeping duplicate versions. The existing `config/lumengps.json`, `config/lumengps/waypoints/<uuid>.json` and `config/lumengps/server_waypoints.json` paths and JSON format are unchanged. Test on a copy first; do not open an upgraded world in an older Minecraft version.
+#### Updating from 26.2 or 26.3
+Back up your world and the entire server `config/` directory before upgrading Minecraft. LumenGPS **1.2.1** targets **26.4.1**; replace the old mod and Fabric API JARs rather than keeping duplicate versions. The existing `config/lumengps.json`, `config/lumengps/waypoints/<uuid>.json` and `config/lumengps/server_waypoints.json` paths and JSON format are unchanged. Test on a copy first; do not open an upgraded world in an older Minecraft version.
 
 ---
 
@@ -151,19 +151,19 @@ Todos os comandos ficam sob a raiz `/gps`. O mod utiliza a API de comandos do Fa
 
 ### 🛠️ Como Instalar (Servidores)
 
-1. Instale o [Fabric Loader](https://fabricmc.net/use/installer/) no seu servidor compatível com Minecraft **26.3**.
-2. Baixe o [Fabric API](https://modrinth.com/mod/fabric-api) (versão compatível com 26.3).
+1. Instale o [Fabric Loader](https://fabricmc.net/use/installer/) no seu servidor compatível com Minecraft **26.4.1**.
+2. Baixe o [Fabric API](https://modrinth.com/mod/fabric-api) (versão compatível com 26.4.1).
 3. Coloque o `.jar` do Fabric API e o `.jar` do LumenGPS na pasta `mods` do seu servidor.
 4. Inicie o servidor e divirta-se! Os jogadores podem se conectar com clientes vanilla e usar todos os recursos.
 
 ### 💻 Desenvolvimento (Programadores)
 
-LumenGPS é construído utilizando as ferramentas modernas de modding do ecossistema Fabric para Minecraft 26.3 (código *unobfuscated*).
+LumenGPS é construído utilizando as ferramentas modernas de modding do ecossistema Fabric para Minecraft 26.4.1 (código *unobfuscated*).
 
 #### Pré-requisitos
 - **Java 25** (JDK)
-- Minecraft 26.3 (configurado no Gradle)
-- Gradle **9.6.0** pelo wrapper versionado; Fabric Loom **1.17.21**, Loader **0.19.3** e Fabric API **0.168.0+26.3**.
+- Minecraft 26.4.1 (configurado no Gradle)
+- Gradle **9.9.2** pelo wrapper versionado; Fabric Loom **1.20.1**, Loader **0.20.1** e Fabric API **0.170.0+26.4.1**.
 
 #### Setup
 1. Clone o repositório:
@@ -194,5 +194,5 @@ Depois de ler a [EULA do Minecraft](https://aka.ms/MinecraftEULA), execute:
 ```
 O script compila o JAR de distribuição e um mod separado somente de verificação, baixa o launcher oficial do servidor Fabric/API e executa duas vezes um servidor novo em `127.0.0.1:25585`. Mundo, configurações de teste e logs ficam em um novo diretório `build/verification/server-<id>/`; os processos encerram automaticamente. Verifica handlers com jogadores sintéticos, as dez chaves de configuração e seis comandos administrativos globais, negação a não-OP sem alteração em memória/arquivo, gravação/recarga por OP, menu de leitura, rotas assíncronas, recálculo temporizado de tracking, limpeza por dimensão/desconexão, confirmação e persistência após reiniciar. Não verifica conexões reais de clientes, renderização do chat clicável, partículas visíveis ou movimento de jogadores reais; esses pontos ainda exigem teste dentro do jogo. Nenhum framework de testes é instalado e o mod de verificação nunca integra o JAR de distribuição.
 
-#### Atualização a partir da 26.2
-Faça backup do mundo e de toda a pasta `config/` do servidor antes de atualizar o Minecraft. O LumenGPS **1.2.0** tem como alvo **26.3.x**; substitua os JARs antigos do mod e Fabric API, sem manter versões duplicadas. Os caminhos e o formato JSON existentes de `config/lumengps.json`, `config/lumengps/waypoints/<uuid>.json` e `config/lumengps/server_waypoints.json` permanecem iguais. Teste primeiro em uma cópia; não abra um mundo atualizado em uma versão anterior do Minecraft.
+#### Atualização a partir da 26.2 ou 26.3
+Faça backup do mundo e de toda a pasta `config/` do servidor antes de atualizar o Minecraft. O LumenGPS **1.2.1** tem como alvo **26.4.1**; substitua os JARs antigos do mod e Fabric API, sem manter versões duplicadas. Os caminhos e o formato JSON existentes de `config/lumengps.json`, `config/lumengps/waypoints/<uuid>.json` e `config/lumengps/server_waypoints.json` permanecem iguais. Teste primeiro em uma cópia; não abra um mundo atualizado em uma versão anterior do Minecraft.

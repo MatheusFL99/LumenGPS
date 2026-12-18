@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+- Target Minecraft Java 26.4.1 with Fabric Loader 0.20.1, Fabric API 0.170.0+26.4.1, Loom 1.20.1 and Gradle 9.9.2.
+- Use serializable Minecraft command arguments and permission checks, server-side waypoint suggestions and direct fluid checks.
+- Extend the standalone datapack format range from 107.1–121.0 to 107.1–129.0.
+
 ## [1.2.0] - 2026-12-02
 
 ### Added

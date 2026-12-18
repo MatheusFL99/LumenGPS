@@ -10,12 +10,14 @@ import com.lumengps.ServerGpsManager;
 import com.lumengps.navigation.DimensionNavigation;
 import com.lumengps.navigation.NavigationNotice;
 import com.mojang.brigadier.CommandDispatcher;
-import com.mojang.brigadier.arguments.IntegerArgumentType;
-import com.mojang.brigadier.arguments.StringArgumentType;
 import net.minecraft.commands.CommandBuildContext;
+import net.minecraft.commands.CommandPermissionLevels;
 import net.minecraft.commands.CommandSourceStack;
 import net.minecraft.commands.Commands;
+import net.minecraft.commands.arguments.IntegerArgument;
+import net.minecraft.commands.arguments.StringArgument;
 import net.minecraft.commands.arguments.coordinates.BlockPosArgument;
+import net.minecraft.commands.suggestions.SuggestionProviders;
 import net.minecraft.core.BlockPos;
 import net.minecraft.network.chat.ClickEvent;
 import net.minecraft.network.chat.Component;
@@ -44,10 +46,9 @@ public final class GpsCommand {
                     sendHelp(ctx.getSource());
                     return 1;
                 })
-                .then(Commands.argument("shortcut_name", StringArgumentType.string())
-                    .suggests((ctx, builder) -> {
-                        try {
-                            ServerPlayer player = ctx.getSource().getPlayerOrException();
+                .then(Commands.argument("shortcut_name", StringArgument.string())
+                    .suggests(SuggestionProviders.serverOnly((server, ctx, builder) -> {
+                        if (ctx.getSource().entity() instanceof ServerPlayer player) {
                             List<String> subCmds = List.of("help", "add", "addcord", "add_overwrite", "add_overwrite_cancel", "go", "remove", "remove_confirm", "share", "clear", "list", "config", "server");
                             String rem = builder.getRemaining().toLowerCase(java.util.Locale.ROOT);
                             WaypointManager.get(player.getUUID()).listNames().stream()
@@ -58,22 +59,22 @@ public final class GpsCommand {
                                 .filter(n -> !subCmds.contains(n.toLowerCase(java.util.Locale.ROOT)))
                                 .filter(n -> n.toLowerCase(java.util.Locale.ROOT).startsWith(rem))
                                 .forEach(builder::suggest);
-                        } catch (Exception e) {}
+                        }
                         return builder.buildFuture();
-                    })
-                    .executes(ctx -> navigateTo(ctx.getSource(), StringArgumentType.getString(ctx, "shortcut_name"), null)))                
+                    }))
+                    .executes(ctx -> navigateTo(ctx.getSource(), StringArgument.getString(ctx, "shortcut_name"), null)))
                 // /gps config
                 .then(Commands.literal("config")
                     .executes(ctx -> {
                         sendConfigMenu(ctx.getSource());
                         return 1;
                     })
-                    .then(Commands.literal("set").requires(src -> isOp(src))
-                        .then(Commands.argument("key", StringArgumentType.word())
-                            .then(Commands.argument("value", StringArgumentType.word())
+                    .then(Commands.literal("set").requires(Commands.hasPermission(CommandPermissionLevels.LEVEL_GAMEMASTERS))
+                        .then(Commands.argument("key", StringArgument.word())
+                            .then(Commands.argument("value", StringArgument.word())
                                 .executes(ctx -> {
-                                    String key = StringArgumentType.getString(ctx, "key");
-                                    boolean val = Boolean.parseBoolean(StringArgumentType.getString(ctx, "value"));
+                                    String key = StringArgument.getString(ctx, "key");
+                                    boolean val = Boolean.parseBoolean(StringArgument.getString(ctx, "value"));
                                     GpsConfig config = GpsConfig.getInstance();
                                     
                                     switch (key) {
@@ -109,20 +110,20 @@ public final class GpsCommand {
 
                 // /gps add <name>
                 .then(Commands.literal("add")
-                    .then(Commands.argument("name", StringArgumentType.string())
+                    .then(Commands.argument("name", StringArgument.string())
                         .executes(ctx -> {
                             ServerPlayer p = ctx.getSource().getPlayerOrException();
-                            return addWaypoint(ctx.getSource(), StringArgumentType.getString(ctx, "name"), p.blockPosition(), p.level().dimension().identifier().toString(), "glow");
+                            return addWaypoint(ctx.getSource(), StringArgument.getString(ctx, "name"), p.blockPosition(), p.level().dimension().identifier().toString(), "glow");
                         })
                     )
                 )
                 // /gps addcord <name> <coordinates>
                 .then(Commands.literal("addcord")
-                    .then(Commands.argument("name", StringArgumentType.string())
+                    .then(Commands.argument("name", StringArgument.string())
                         .then(Commands.argument("coordinates", BlockPosArgument.blockPos())
                             .executes(ctx -> {
                                 ServerPlayer p = ctx.getSource().getPlayerOrException();
-                                String n = StringArgumentType.getString(ctx, "name");
+                                String n = StringArgument.getString(ctx, "name");
                                 BlockPos pos = BlockPosArgument.getBlockPos(ctx, "coordinates");
                                 return addWaypoint(ctx.getSource(), n, pos, p.level().dimension().identifier().toString(), "glow");
                             })
@@ -131,19 +132,19 @@ public final class GpsCommand {
                 )
                 // /gps add_overwrite <name> <x> <y> <z> <dim> <style>
                 .then(Commands.literal("add_overwrite")
-                    .then(Commands.argument("name", StringArgumentType.string())
-                        .then(Commands.argument("x", IntegerArgumentType.integer())
-                            .then(Commands.argument("y", IntegerArgumentType.integer())
-                                .then(Commands.argument("z", IntegerArgumentType.integer())
-                                    .then(Commands.argument("dim", StringArgumentType.string())
-                                        .then(Commands.argument("style", StringArgumentType.word())
+                    .then(Commands.argument("name", StringArgument.string())
+                        .then(Commands.argument("x", IntegerArgument.integer())
+                            .then(Commands.argument("y", IntegerArgument.integer())
+                                .then(Commands.argument("z", IntegerArgument.integer())
+                                    .then(Commands.argument("dim", StringArgument.string())
+                                        .then(Commands.argument("style", StringArgument.word())
                                             .executes(ctx -> {
-                                                String n = StringArgumentType.getString(ctx, "name");
-                                                int x = IntegerArgumentType.getInteger(ctx, "x");
-                                                int y = IntegerArgumentType.getInteger(ctx, "y");
-                                                int z = IntegerArgumentType.getInteger(ctx, "z");
-                                                String dim = StringArgumentType.getString(ctx, "dim");
-                                                String style = StringArgumentType.getString(ctx, "style");
+                                                String n = StringArgument.getString(ctx, "name");
+                                                int x = IntegerArgument.getInteger(ctx, "x");
+                                                int y = IntegerArgument.getInteger(ctx, "y");
+                                                int z = IntegerArgument.getInteger(ctx, "z");
+                                                String dim = StringArgument.getString(ctx, "dim");
+                                                String style = StringArgument.getString(ctx, "style");
                                                 addWaypointDirectly(ctx.getSource(), n, new BlockPos(x, y, z), dim, style);
                                                 return 1;
                                             })
@@ -156,9 +157,9 @@ public final class GpsCommand {
                 )
                 // /gps add_overwrite_cancel <name>
                 .then(Commands.literal("add_overwrite_cancel")
-                    .then(Commands.argument("name", StringArgumentType.string())
+                    .then(Commands.argument("name", StringArgument.string())
                         .executes(ctx -> {
-                            String n = StringArgumentType.getString(ctx, "name");
+                            String n = StringArgument.getString(ctx, "name");
                             ctx.getSource().sendSuccess(() -> Component.literal(PREFIX + "Sobrescrita de '" + n + "' cancelada."), false);
                             return 1;
                         })
@@ -166,10 +167,9 @@ public final class GpsCommand {
                 )
                 // /gps go <name> [scope]
                 .then(Commands.literal("go")
-                    .then(Commands.argument("name", StringArgumentType.string())
-                        .suggests((ctx, builder) -> {
-                            try {
-                                ServerPlayer player = ctx.getSource().getPlayerOrException();
+                    .then(Commands.argument("name", StringArgument.string())
+                        .suggests(SuggestionProviders.serverOnly((server, ctx, builder) -> {
+                            if (ctx.getSource().entity() instanceof ServerPlayer player) {
                                 String prefix = builder.getRemaining().toLowerCase(java.util.Locale.ROOT);
                                 WaypointManager.get(player.getUUID()).listNames().stream()
                                     .filter(n -> n.toLowerCase(java.util.Locale.ROOT).startsWith(prefix))
@@ -177,21 +177,20 @@ public final class GpsCommand {
                                 ServerWaypointManager.getInstance().listNames().stream()
                                     .filter(n -> n.toLowerCase(java.util.Locale.ROOT).startsWith(prefix))
                                     .forEach(builder::suggest);
-                            } catch (Exception e) {}
+                            }
                             return builder.buildFuture();
-                        })
-                        .executes(ctx -> navigateTo(ctx.getSource(), StringArgumentType.getString(ctx, "name"), null))
-                        .then(Commands.argument("scope", StringArgumentType.word())
-                            .executes(ctx -> navigateTo(ctx.getSource(), StringArgumentType.getString(ctx, "name"), StringArgumentType.getString(ctx, "scope"))))
+                        }))
+                        .executes(ctx -> navigateTo(ctx.getSource(), StringArgument.getString(ctx, "name"), null))
+                        .then(Commands.argument("scope", StringArgument.word())
+                            .executes(ctx -> navigateTo(ctx.getSource(), StringArgument.getString(ctx, "name"), StringArgument.getString(ctx, "scope"))))
                     )
                 )
 
                 // /gps share <name> [scope]
                 .then(Commands.literal("share")
-                    .then(Commands.argument("name", StringArgumentType.string())
-                        .suggests((ctx, builder) -> {
-                            try {
-                                ServerPlayer player = ctx.getSource().getPlayerOrException();
+                    .then(Commands.argument("name", StringArgument.string())
+                        .suggests(SuggestionProviders.serverOnly((server, ctx, builder) -> {
+                            if (ctx.getSource().entity() instanceof ServerPlayer player) {
                                 String prefix = builder.getRemaining().toLowerCase(java.util.Locale.ROOT);
                                 WaypointManager.get(player.getUUID()).listNames().stream()
                                     .filter(n -> n.toLowerCase(java.util.Locale.ROOT).startsWith(prefix))
@@ -199,51 +198,49 @@ public final class GpsCommand {
                                 ServerWaypointManager.getInstance().listNames().stream()
                                     .filter(n -> n.toLowerCase(java.util.Locale.ROOT).startsWith(prefix))
                                     .forEach(builder::suggest);
-                            } catch (Exception e) {}
+                            }
                             return builder.buildFuture();
-                        })
-                        .executes(ctx -> shareWaypoint(ctx.getSource(), StringArgumentType.getString(ctx, "name"), null))
-                        .then(Commands.argument("scope", StringArgumentType.word())
-                            .executes(ctx -> shareWaypoint(ctx.getSource(), StringArgumentType.getString(ctx, "name"), StringArgumentType.getString(ctx, "scope"))))
+                        }))
+                        .executes(ctx -> shareWaypoint(ctx.getSource(), StringArgument.getString(ctx, "name"), null))
+                        .then(Commands.argument("scope", StringArgument.word())
+                            .executes(ctx -> shareWaypoint(ctx.getSource(), StringArgument.getString(ctx, "name"), StringArgument.getString(ctx, "scope"))))
                     )
                 )
 
                 // /gps follow <player>
                 .then(Commands.literal("follow")
-                    .then(Commands.argument("player", StringArgumentType.word())
-                        .suggests((ctx, builder) -> {
-                            try {
-                                ServerPlayer sender = ctx.getSource().getPlayerOrException();
+                    .then(Commands.argument("player", StringArgument.word())
+                        .suggests(SuggestionProviders.serverOnly((server, ctx, builder) -> {
+                            if (ctx.getSource().entity() instanceof ServerPlayer sender) {
                                 String prefix = builder.getRemaining().toLowerCase(java.util.Locale.ROOT);
-                                ctx.getSource().getServer().getPlayerList().getPlayers().stream()
+                                server.getPlayerList().getPlayers().stream()
                                     .filter(p -> !p.equals(sender))
                                     .map(ServerPlayer::getScoreboardName)
                                     .filter(n -> n.toLowerCase(java.util.Locale.ROOT).startsWith(prefix))
                                     .forEach(builder::suggest);
-                            } catch (Exception e) {}
+                            }
                             return builder.buildFuture();
-                        })
-                        .executes(ctx -> followPlayer(ctx.getSource(), StringArgumentType.getString(ctx, "player")))
+                        }))
+                        .executes(ctx -> followPlayer(ctx.getSource(), StringArgument.getString(ctx, "player")))
                     )
                 )
 
                 // /gps remove <name>
                 .then(Commands.literal("remove")
-                    .then(Commands.argument("name", StringArgumentType.string())
-                        .suggests((ctx, builder) -> {
-                            try {
-                                ServerPlayer player = ctx.getSource().getPlayerOrException();
+                    .then(Commands.argument("name", StringArgument.string())
+                        .suggests(SuggestionProviders.serverOnly((server, ctx, builder) -> {
+                            if (ctx.getSource().entity() instanceof ServerPlayer player) {
                                 String prefix = builder.getRemaining().toLowerCase(java.util.Locale.ROOT);
                                 WaypointManager.get(player.getUUID()).listNames().stream()
                                     .filter(n -> n.toLowerCase(java.util.Locale.ROOT).startsWith(prefix))
                                     .forEach(builder::suggest);
-                            } catch (Exception e) {}
+                            }
                             return builder.buildFuture();
-                        })
+                        }))
                         .executes(ctx -> {
                             try {
                                 ServerPlayer player = ctx.getSource().getPlayerOrException();
-                                String name = StringArgumentType.getString(ctx, "name");
+                                String name = StringArgument.getString(ctx, "name");
                                 if (WaypointManager.get(player.getUUID()).getWaypoint(name).isEmpty()) {
                                     ctx.getSource().sendFailure(Component.literal(PREFIX + "Waypoint '" + name + "' não encontrado."));
                                     return 0;
@@ -268,11 +265,11 @@ public final class GpsCommand {
 
                 // /gps remove_confirm <name>
                 .then(Commands.literal("remove_confirm")
-                    .then(Commands.argument("name", StringArgumentType.string())
+                    .then(Commands.argument("name", StringArgument.string())
                         .executes(ctx -> {
                             try {
                                 ServerPlayer player = ctx.getSource().getPlayerOrException();
-                                String name = StringArgumentType.getString(ctx, "name");
+                                String name = StringArgument.getString(ctx, "name");
                                 WaypointManager.get(player.getUUID()).remove(name);
                                 ctx.getSource().sendSuccess(() -> Component.literal(PREFIX + "Waypoint '" + name + "' removido."), false);
                             } catch (Exception e) {}
@@ -402,40 +399,40 @@ public final class GpsCommand {
                             return 1;
                         })
                     )
-                    .then(Commands.literal("add").requires(src -> isOp(src))
-                        .then(Commands.argument("name", StringArgumentType.string())
+                    .then(Commands.literal("add").requires(Commands.hasPermission(CommandPermissionLevels.LEVEL_GAMEMASTERS))
+                        .then(Commands.argument("name", StringArgument.string())
                             .executes(ctx -> {
                                 ServerPlayer p = ctx.getSource().getPlayerOrException();
-                                return addServerWaypoint(ctx.getSource(), StringArgumentType.getString(ctx, "name"), p.blockPosition(), p.level().dimension().identifier().toString(), "glow");
+                                return addServerWaypoint(ctx.getSource(), StringArgument.getString(ctx, "name"), p.blockPosition(), p.level().dimension().identifier().toString(), "glow");
                             })
                         )
                     )
-                    .then(Commands.literal("addcord").requires(src -> isOp(src))
-                        .then(Commands.argument("name", StringArgumentType.string())
+                    .then(Commands.literal("addcord").requires(Commands.hasPermission(CommandPermissionLevels.LEVEL_GAMEMASTERS))
+                        .then(Commands.argument("name", StringArgument.string())
                             .then(Commands.argument("coordinates", BlockPosArgument.blockPos())
                                 .executes(ctx -> {
                                     ServerPlayer p = ctx.getSource().getPlayerOrException();
-                                    String n = StringArgumentType.getString(ctx, "name");
+                                    String n = StringArgument.getString(ctx, "name");
                                     BlockPos pos = BlockPosArgument.getBlockPos(ctx, "coordinates");
                                     return addServerWaypoint(ctx.getSource(), n, pos, p.level().dimension().identifier().toString(), "glow");
                                 })
                             )
                         )
                     )
-                    .then(Commands.literal("add_overwrite").requires(src -> isOp(src))
-                        .then(Commands.argument("name", StringArgumentType.string())
-                            .then(Commands.argument("x", IntegerArgumentType.integer())
-                                .then(Commands.argument("y", IntegerArgumentType.integer())
-                                    .then(Commands.argument("z", IntegerArgumentType.integer())
-                                        .then(Commands.argument("dim", StringArgumentType.string())
-                                            .then(Commands.argument("style", StringArgumentType.word())
+                    .then(Commands.literal("add_overwrite").requires(Commands.hasPermission(CommandPermissionLevels.LEVEL_GAMEMASTERS))
+                        .then(Commands.argument("name", StringArgument.string())
+                            .then(Commands.argument("x", IntegerArgument.integer())
+                                .then(Commands.argument("y", IntegerArgument.integer())
+                                    .then(Commands.argument("z", IntegerArgument.integer())
+                                        .then(Commands.argument("dim", StringArgument.string())
+                                            .then(Commands.argument("style", StringArgument.word())
                                                 .executes(ctx -> {
-                                                    String n = StringArgumentType.getString(ctx, "name");
-                                                    int x = IntegerArgumentType.getInteger(ctx, "x");
-                                                    int y = IntegerArgumentType.getInteger(ctx, "y");
-                                                    int z = IntegerArgumentType.getInteger(ctx, "z");
-                                                    String dim = StringArgumentType.getString(ctx, "dim");
-                                                    String style = StringArgumentType.getString(ctx, "style");
+                                                    String n = StringArgument.getString(ctx, "name");
+                                                    int x = IntegerArgument.getInteger(ctx, "x");
+                                                    int y = IntegerArgument.getInteger(ctx, "y");
+                                                    int z = IntegerArgument.getInteger(ctx, "z");
+                                                    String dim = StringArgument.getString(ctx, "dim");
+                                                    String style = StringArgument.getString(ctx, "style");
                                                     addServerWaypointDirectly(ctx.getSource(), n, new BlockPos(x, y, z), dim, style);
                                                     return 1;
                                                 })
@@ -446,18 +443,18 @@ public final class GpsCommand {
                             )
                         )
                     )
-                    .then(Commands.literal("add_overwrite_cancel").requires(src -> isOp(src))
-                        .then(Commands.argument("name", StringArgumentType.string())
+                    .then(Commands.literal("add_overwrite_cancel").requires(Commands.hasPermission(CommandPermissionLevels.LEVEL_GAMEMASTERS))
+                        .then(Commands.argument("name", StringArgument.string())
                             .executes(ctx -> {
-                                String n = StringArgumentType.getString(ctx, "name");
+                                String n = StringArgument.getString(ctx, "name");
                                 ctx.getSource().sendSuccess(() -> Component.literal(PREFIX + "Sobrescrita do waypoint do servidor '" + n + "' cancelada."), false);
                                 return 1;
                             })
                         )
                     )
-                    .then(Commands.literal("remove").requires(src -> isOp(src))
-                        .then(Commands.argument("name", StringArgumentType.string())
-                            .suggests((ctx, builder) -> {
+                    .then(Commands.literal("remove").requires(Commands.hasPermission(CommandPermissionLevels.LEVEL_GAMEMASTERS))
+                        .then(Commands.argument("name", StringArgument.string())
+                            .suggests(SuggestionProviders.serverOnly((server, ctx, builder) -> {
                                 try {
                                     String prefix = builder.getRemaining().toLowerCase(java.util.Locale.ROOT);
                                     ServerWaypointManager.getInstance().listNames().stream()
@@ -465,10 +462,10 @@ public final class GpsCommand {
                                         .forEach(builder::suggest);
                                 } catch (Exception e) {}
                                 return builder.buildFuture();
-                            })
+                            }))
                             .executes(ctx -> {
                                 try {
-                                    String name = StringArgumentType.getString(ctx, "name");
+                                    String name = StringArgument.getString(ctx, "name");
                                     if (ServerWaypointManager.getInstance().getWaypoint(name).isEmpty()) {
                                         ctx.getSource().sendFailure(Component.literal(PREFIX + "Waypoint do servidor '" + name + "' não encontrado."));
                                         return 0;
@@ -490,11 +487,11 @@ public final class GpsCommand {
                             })
                         )
                     )
-                    .then(Commands.literal("remove_confirm").requires(src -> isOp(src))
-                        .then(Commands.argument("name", StringArgumentType.string())
+                    .then(Commands.literal("remove_confirm").requires(Commands.hasPermission(CommandPermissionLevels.LEVEL_GAMEMASTERS))
+                        .then(Commands.argument("name", StringArgument.string())
                             .executes(ctx -> {
                                 try {
-                                    String name = StringArgumentType.getString(ctx, "name");
+                                    String name = StringArgument.getString(ctx, "name");
                                     ServerWaypointManager.getInstance().remove(name);
                                     ctx.getSource().sendSuccess(() -> Component.literal(PREFIX + "Waypoint do servidor '" + name + "' removido."), false);
                                 } catch (Exception e) {}
@@ -744,8 +741,8 @@ public final class GpsCommand {
                                                    wp.pos().toShortString() + " na dimensão " + formatDim(wp.dimension()) + " ");
             
             // Build the command that other players will click to add this waypoint.
-            // name and dim use StringArgumentType.string(), so they need to be quoted.
-            // style uses StringArgumentType.word(), so no quotes needed.
+            // name and dim use StringArgument.string(), so they need to be quoted.
+            // style uses StringArgument.word(), so no quotes needed.
             String cmd = String.format("/gps add_overwrite \"%s\" %d %d %d \"%s\" %s",
                     name.replace("\"", "\\\""), // escape any quotes in the name
                     wp.pos().getX(), wp.pos().getY(), wp.pos().getZ(),

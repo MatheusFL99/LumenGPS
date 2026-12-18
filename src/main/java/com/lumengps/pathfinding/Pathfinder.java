@@ -125,7 +125,7 @@ public final class Pathfinder {
                 int newFall = 0;
                 if (!isElytraMode) {
                     boolean nbWaterFloor = BlockUtil.isWater(world, nb.below());
-                    boolean nbLavaFloor = world.getBlockState(nb.below()).getFluidState().is(net.minecraft.tags.FluidTags.LAVA);
+                    boolean nbLavaFloor = world.getBlockState(nb.below()).getFluidState().is(net.minecraft.world.level.material.Fluids.LAVA);
                     boolean nbFluidSupport = (com.lumengps.data.GpsConfig.getInstance().allowWater && nbWaterFloor) || (com.lumengps.data.GpsConfig.getInstance().allowLava && nbLavaFloor);
                     boolean nbHasFloor = BlockUtil.hasSolidFloor(world, nb.below()) || nbFluidSupport;
                     
@@ -254,7 +254,7 @@ public final class Pathfinder {
         boolean toPassable = BlockUtil.canOccupy(world, to) && BlockUtil.isPassable(world, to.above());
         
         boolean isWaterFloor = BlockUtil.isWater(world, to.below());
-        boolean isLavaFloor = world.getBlockState(to.below()).getFluidState().is(net.minecraft.tags.FluidTags.LAVA);
+        boolean isLavaFloor = world.getBlockState(to.below()).getFluidState().is(net.minecraft.world.level.material.Fluids.LAVA);
         boolean fluidSupport = (config.allowWater && isWaterFloor) || (config.allowLava && isLavaFloor);
         boolean toHasFloor = BlockUtil.hasSolidFloor(world, to.below()) || fluidSupport;
 

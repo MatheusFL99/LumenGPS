@@ -1,5 +1,5 @@
 param(
-    [ValidateSet('26.2', '26.3')][string]$Version = '26.3',
+    [ValidateSet('26.2', '26.3', '26.4.1')][string]$Version = '26.4.1',
     [string]$DatapackPath = (Join-Path $PSScriptRoot '../datapack')
 )
 

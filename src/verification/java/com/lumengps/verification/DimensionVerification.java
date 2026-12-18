@@ -162,7 +162,7 @@ public final class DimensionVerification implements ModInitializer {
 
     private void next(int value) { stage = value; deadline = System.currentTimeMillis() + 60_000; }
     private void command(MinecraftServer server, String command) throws Exception {
-        server.getCommands().getDispatcher().execute(command, player.createCommandSourceStack());
+        ServerVerification.execute(server, command, player.createCommandSourceStack());
     }
     private void changeLevel(MinecraftServer server, net.minecraft.resources.ResourceKey<Level> key, double x, double y) {
         if (!player.teleportTo(server.getLevel(key), x, y, 0.5, java.util.Set.of(), 0, 0, true)) {
