@@ -3,6 +3,7 @@
   "id": "lumengps",
   "version": "${version}",
   "name": "LumenGPS",
+  "icon": "assets/lumengps/icon.png",
   "description": "Mark waypoints and follow a glowing A*-computed particle trail to your destination.",
   "authors": ["Player"],
   "contact": {},
