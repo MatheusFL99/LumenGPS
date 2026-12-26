@@ -79,10 +79,15 @@ tasks.named('check') { dependsOn tasks.named('unitTest') }
 // A standalone vanilla pack; do not include Fabric classes or resources.
 tasks.register('datapackZip', Zip) {
     from('datapack')
+    from('LICENSE')
     archiveFileName = "lumengps-datapack-${project.version}.zip"
     destinationDirectory = layout.buildDirectory.dir('libs')
 }
 tasks.named('assemble') { dependsOn tasks.named('datapackZip') }
+
+tasks.named('sourcesJar') {
+    from('LICENSE')
+}
 
 tasks.register('verificationJar', Jar) {
     dependsOn tasks.named('verificationClasses')
