@@ -1,4 +1,6 @@
 tellraw @s {text:"[GPS] Administração • clique para alternar",color:"gold"}
+execute if score #allowBuildHints lg.cfg matches 0 run tellraw @s {text:"allowBuildHints: OFF",color:"red",click_event:{action:"run_command",command:"/function lumengps:admin/set {key:'allowBuildHints',value:1}"}}
+execute if score #allowBuildHints lg.cfg matches 1 run tellraw @s {text:"allowBuildHints: ON",color:"green",click_event:{action:"run_command",command:"/function lumengps:admin/set {key:'allowBuildHints',value:0}"}}
 execute if score #intelligentMode lg.cfg matches 0 run tellraw @s {text:"intelligentMode: OFF",color:"red",click_event:{action:"run_command",command:"/function lumengps:admin/set {key:'intelligentMode',value:1}"}}
 execute if score #intelligentMode lg.cfg matches 1 run tellraw @s {text:"intelligentMode: ON",color:"green",click_event:{action:"run_command",command:"/function lumengps:admin/set {key:'intelligentMode',value:0}"}}
 execute if score #allowWater lg.cfg matches 0 run tellraw @s {text:"allowWater: OFF",color:"red",click_event:{action:"run_command",command:"/function lumengps:admin/set {key:'allowWater',value:1}"}}

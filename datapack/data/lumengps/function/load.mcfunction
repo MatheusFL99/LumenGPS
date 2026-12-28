@@ -23,11 +23,13 @@ scoreboard objectives add gps.follow trigger
 scoreboard objectives add gps.players trigger
 scoreboard objectives add gps.clear trigger
 scoreboard objectives add gps.config trigger
+scoreboard objectives add gps.build trigger
 scoreboard objectives add gps.style trigger
 scoreboard objectives add gps.x trigger
 scoreboard objectives add gps.y trigger
 scoreboard objectives add gps.z trigger
 execute unless score #intelligentMode lg.cfg matches 0..1 run scoreboard players set #intelligentMode lg.cfg 1
+execute unless score #allowBuildHints lg.cfg matches 0..1 run scoreboard players set #allowBuildHints lg.cfg 1
 execute unless score #allowWater lg.cfg matches 0..1 run scoreboard players set #allowWater lg.cfg 0
 execute unless score #allowLava lg.cfg matches 0..1 run scoreboard players set #allowLava lg.cfg 0
 execute unless score #enableDeathWaypoint lg.cfg matches 0..1 run scoreboard players set #enableDeathWaypoint lg.cfg 1

@@ -1,5 +1,6 @@
 package com.lumengps.command;
 
+import com.lumengps.LumenGPS;
 import com.lumengps.data.GpsConfig;
 import com.lumengps.data.Waypoint;
 import com.lumengps.data.WaypointManager;
@@ -48,7 +49,7 @@ public final class GpsCommand {
             "list", "config", "server", "follow");
     private static final List<String> CONFIG_KEYS = List.of("intelligentMode", "allowWater", "allowLava",
             "enableDeathWaypoint", "enableLightPillar", "requireCompass", "showHud", "confirmOverwrite",
-            "enablePlayerTracking", "enableDimensionAssist");
+            "enablePlayerTracking", "enableDimensionAssist", "allowBuildHints");
 
     private GpsCommand() {}
 
@@ -66,6 +67,9 @@ public final class GpsCommand {
                         sendConfigMenu(ctx.getSource());
                         return 1;
                     })
+                    .then(Commands.literal("buildHints")
+                        .then(Commands.argument("enabled", BooleanArgument.bool())
+                            .executes(ctx -> setBuildHints(ctx.getSource(), BooleanArgument.getBool(ctx, "enabled")))))
                     .then(Commands.literal("set").requires(Commands.hasPermission(CommandPermissionLevels.LEVEL_GAMEMASTERS))
                         .then(Commands.argument("key", StringArgument.word())
                             .suggests(choices(CONFIG_KEYS))
@@ -190,10 +194,31 @@ public final class GpsCommand {
         });
     }
 
+    private static int setBuildHints(CommandSourceStack source, boolean enabled) throws CommandSyntaxException {
+        ServerPlayer player = source.getPlayerOrException();
+        if (!GpsConfig.getInstance().allowBuildHints) return failure(source, buildHintsBlocked());
+        player.setAttached(LumenGPS.BUILD_HINTS, enabled);
+        return success(source, buildHintsRow(player));
+    }
+
+    private static Component buildHintsBlocked() {
+        return tr("config.buildHintsBlocked", "§7Sugestões de construção bloqueadas pelo servidor.§r");
+    }
+
+    private static Component buildHintsRow(ServerPlayer player) {
+        if (!GpsConfig.getInstance().allowBuildHints) return buildHintsBlocked();
+        boolean current = LumenGPS.wantsBuildHints(player);
+        return tr("config.buildHints", "§bMinhas sugestões de construção§r")
+                .append(": ").append(current ? tr("config.on", "§aLIGADO§r") : tr("config.off", "§cDESLIGADO§r"))
+                .append(button(tr("config.toggle", " §e[Alternar]§r"), "/gps config buildHints " + !current,
+                        tr("config.hint", "Clique para alternar")));
+    }
+
     private static int setConfig(CommandSourceStack source, String key, boolean val) {
         GpsConfig config = GpsConfig.getInstance();
         switch (key) {
             case "intelligentMode" -> config.intelligentMode = val;
+            case "allowBuildHints" -> config.allowBuildHints = val;
             case "allowWater" -> config.allowWater = val;
             case "allowLava" -> config.allowLava = val;
             case "enableDeathWaypoint" -> config.enableDeathWaypoint = val;
@@ -218,6 +243,7 @@ public final class GpsCommand {
         boolean canEdit = isOp(source);
         MutableComponent text = tr("config.header", "\n§e=== Configurações do LumenGPS ===§r\n");
         text.append(makeToggleRow(tr("config.intelligentMode", "Modo inteligente"), "intelligentMode", c.intelligentMode, canEdit));
+        text.append(makeToggleRow(tr("config.allowBuildHints", "Permitir sugestões de construção"), "allowBuildHints", c.allowBuildHints, canEdit));
         text.append(makeToggleRow(tr("config.allowWater", "Permitir água"), "allowWater", c.allowWater, canEdit));
         text.append(makeToggleRow(tr("config.allowLava", "Permitir lava"), "allowLava", c.allowLava, canEdit));
         text.append(makeToggleRow(tr("config.enableDeathWaypoint", "Waypoint de morte"), "enableDeathWaypoint", c.enableDeathWaypoint, canEdit));
@@ -227,6 +253,7 @@ public final class GpsCommand {
         text.append(makeToggleRow(tr("config.confirmOverwrite", "Confirmar sobrescrita"), "confirmOverwrite", c.confirmOverwrite, canEdit));
         text.append(makeToggleRow(tr("config.enablePlayerTracking", "Rastreamento de jogadores"), "enablePlayerTracking", c.enablePlayerTracking, canEdit));
         text.append(makeToggleRow(notice(NavigationNotice.CONFIG_LABEL), "enableDimensionAssist", c.enableDimensionAssist, canEdit));
+        if (source.getEntity() instanceof ServerPlayer player) text.append(buildHintsRow(player));
         source.sendSuccess(() -> text, false);
     }
 
@@ -253,7 +280,7 @@ public final class GpsCommand {
                 .append("\n").append(tr("help.list", "§b/gps list§r - Lista seus waypoints e os do servidor. §b/gps server list§r mostra apenas os do servidor."))
                 .append("\n").append(tr("help.follow", "§b/gps follow <jogador>§r - Rota para outro jogador em tempo real."))
                 .append("\n").append(tr("help.clear", "§b/gps clear§r - Cancela a navegação."))
-                .append("\n").append(tr("help.config", "§b/gps config§r - Mostra as configurações do servidor."));
+                .append("\n").append(tr("help.config", "§b/gps config§r - Consulte as regras do servidor e alterne suas sugestões de construção."));
         if (isOp(source)) {
             help.append("\n").append(tr("help.admin",
                     "§b/gps server add <nome>§r, §b/gps server addcord <nome> <x> <y> <z>§r e "
@@ -451,7 +478,7 @@ public final class GpsCommand {
         success(source, tr("calculating_route", "Calculando rota para §e%s§r...", name));
 
         boolean flying = player.isFallFlying();
-        Pathfinder.computeAsync(level, player.blockPosition(), goal, flying, result -> {
+        Pathfinder.computeAsync(player, goal, result -> {
             if (!gps.isCurrent(ticket, player)) return;
             if (result.points().isEmpty()) {
                 gps.clear(pid);
@@ -482,8 +509,7 @@ public final class GpsCommand {
         ServerGpsManager gps = ServerGpsManager.getInstance();
         var ticket = gps.beginRequest(sender);
         success(source, tr("calculating_route", "Calculando rota para §e%s§r...", targetName));
-        Pathfinder.computeAsync((ServerLevel) sender.level(), sender.blockPosition(), target.blockPosition(),
-                sender.isFallFlying(), result -> {
+        Pathfinder.computeAsync(sender, target.blockPosition(), result -> {
             if (!gps.isCurrent(ticket, sender)) return;
             if (!GpsConfig.getInstance().enablePlayerTracking) {
                 gps.clear(sender.getUUID());
@@ -498,7 +524,7 @@ public final class GpsCommand {
                 gps.clear(sender.getUUID());
                 failure(source, tr("route_not_found", "Não foi possível encontrar um caminho para §e%s§r. O destino é alcançável?", targetName));
             } else {
-                gps.setTrackingRoute(ticket, sender, result.points(), targetName, target.position(), "glow", target.getUUID());
+                gps.setTrackingRoute(ticket, sender, result, targetName, target.position(), "glow", target.getUUID());
                 success(source, tr("follow.started", "Rota para §e%s§r iniciada! Atualizando a cada 5s.", targetName));
                 gps.warnIfFallback(sender, result, targetName);
             }

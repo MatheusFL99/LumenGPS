@@ -15,6 +15,7 @@ scoreboard players enable @a gps.follow
 scoreboard players enable @a gps.players
 scoreboard players enable @a gps.clear
 scoreboard players enable @a gps.config
+scoreboard players enable @a gps.build
 scoreboard players enable @a gps.style
 scoreboard players enable @a gps.x
 scoreboard players enable @a gps.y

@@ -187,6 +187,7 @@ public final class NavigationUnitTest {
         GpsConfig legacy = gson.fromJson("{\"showHud\":false,\"allowWater\":true,\"enablePlayerTracking\":false}", GpsConfig.class);
         check(!legacy.enableDimensionAssist && !legacy.showHud && legacy.allowWater && !legacy.enablePlayerTracking,
                 "legacy custom config values retained");
+        check(absent.allowBuildHints && legacy.allowBuildHints, "new and legacy servers allow building hints by default");
         GpsConfig enabled = gson.fromJson("{\"enableDimensionAssist\":true,\"confirmOverwrite\":false}", GpsConfig.class);
         GpsConfig reloaded = gson.fromJson(gson.toJson(enabled), GpsConfig.class);
         check(reloaded.enableDimensionAssist && !reloaded.confirmOverwrite, "new flag round-trips without resetting old fields");

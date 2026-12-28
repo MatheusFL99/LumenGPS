@@ -21,14 +21,16 @@ public final class PathNode implements Comparable<PathNode> {
     public final double g;
     public final double h;
     public final PathNode parent;
-    public final int fallDistance;
+    public final int blocksUsed;
+    public final BuildPlan build;
 
-    public PathNode(BlockPos pos, double g, double h, PathNode parent, int fallDistance) {
+    public PathNode(BlockPos pos, double g, double h, PathNode parent, BuildPlan build) {
         this.pos = pos;
         this.g = g;
         this.h = h;
         this.parent = parent;
-        this.fallDistance = fallDistance;
+        this.build = build;
+        this.blocksUsed = (parent == null ? 0 : parent.blocksUsed) + (build == null ? 0 : build.length());
     }
 
     /** f-cost = g + h */

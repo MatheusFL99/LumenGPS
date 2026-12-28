@@ -3,7 +3,10 @@ package com.lumengps;
 import com.lumengps.command.GpsCommand;
 import com.lumengps.data.WaypointManager;
 import com.lumengps.data.GpsConfig;
+import com.mojang.serialization.Codec;
 import net.fabricmc.api.ModInitializer;
+import net.fabricmc.fabric.api.attachment.v1.AttachmentRegistry;
+import net.fabricmc.fabric.api.attachment.v1.AttachmentType;
 import net.fabricmc.fabric.api.command.v2.CommandRegistrationCallback;
 import net.fabricmc.fabric.api.event.lifecycle.v1.ServerTickEvents;
 import net.fabricmc.fabric.api.networking.v1.ServerPlayConnectionEvents;
@@ -12,6 +15,7 @@ import net.fabricmc.fabric.api.entity.event.v1.ServerEntityLevelChangeEvents;
 import net.fabricmc.fabric.api.event.lifecycle.v1.ServerLifecycleEvents;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.core.BlockPos;
+import net.minecraft.resources.Identifier;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -19,6 +23,13 @@ public class LumenGPS implements ModInitializer {
 
     public static final String MOD_ID = "lumengps";
     public static final Logger LOGGER = LoggerFactory.getLogger(MOD_ID);
+    // Saved with the player, never synchronized to a client or written to the server config.
+    public static final AttachmentType<Boolean> BUILD_HINTS = AttachmentRegistry.create(
+            Identifier.fromNamespaceAndPath(MOD_ID, "build_hints"), builder -> builder.persistent(Codec.BOOL).copyOnDeath());
+
+    public static boolean wantsBuildHints(ServerPlayer player) {
+        return player.getAttachedOrElse(BUILD_HINTS, true);
+    }
 
     @Override
     public void onInitialize() {

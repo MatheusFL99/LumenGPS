@@ -36,6 +36,8 @@ execute as @a[scores={gps.clear=..-1}] at @s run function lumengps:dispatch/clea
 execute as @a[scores={gps.clear=1..}] at @s run function lumengps:dispatch/clear
 execute as @a[scores={gps.config=..-1}] at @s run function lumengps:dispatch/config
 execute as @a[scores={gps.config=1..}] at @s run function lumengps:dispatch/config
+execute as @a[scores={gps.build=..-1}] at @s run function lumengps:dispatch/build
+execute as @a[scores={gps.build=1..}] at @s run function lumengps:dispatch/build
 execute as @a[scores={gps.style=..-1}] at @s run function lumengps:dispatch/style
 execute as @a[scores={gps.style=1..}] at @s run function lumengps:dispatch/style
 scoreboard players add #tick lg.tmp 1

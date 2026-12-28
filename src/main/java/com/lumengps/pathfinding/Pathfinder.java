@@ -5,6 +5,9 @@ import com.lumengps.data.GpsConfig;
 import com.lumengps.util.BlockUtil;
 import com.lumengps.util.OfflineChunkBlockGetter;
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
+import net.minecraft.server.level.ServerLevel;
+import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.tags.BlockTags;
 import net.minecraft.world.level.BlockGetter;
 import net.minecraft.world.phys.Vec3;
@@ -42,6 +45,11 @@ public final class Pathfinder {
     private static final double POINT_SPACING = 0.5;
     private static final int WALKING_LEG = 64;
     private static final int WALKING_LEG_NODES = 8_192;
+    // Stopping to build must lose to a short walk around a hole, even with weighted A*.
+    private static final double BUILD_SETUP_COST = 2.0;
+    // Jump-placing underfoot is harder than stacking an extra block from solid ground.
+    private static final double PILLAR_PENALTY = 12.0;
+    private static final double PLACE_COST = 7.0;
 
     /**
      * Elevation added above the higher endpoint when generating a crow-fly
@@ -67,12 +75,27 @@ public final class Pathfinder {
      * @param isElytraMode  If true, the pathfinder will allow air-based movement.
      * @param callback      Invoked on the <em>main server thread</em> with the result.
      */
-    public static void computeAsync(net.minecraft.server.level.ServerLevel world,
+    public static void computeAsync(ServerLevel world,
                                     BlockPos start,
                                     BlockPos goal,
                                     boolean isElytraMode,
                                     Consumer<PathResult> callback) {
 
+        computeAsync(world, start, goal, isElytraMode, 0, callback);
+    }
+
+    public static void computeAsync(ServerPlayer player, BlockPos goal, Consumer<PathResult> callback) {
+        computeAsync(player, goal, true, callback);
+    }
+
+    public static void computeAsync(ServerPlayer player, BlockPos goal, boolean allowBuilding, Consumer<PathResult> callback) {
+        // Snapshot the inventory on the server thread. Only the capped count reaches A*.
+        computeAsync((ServerLevel) player.level(), player.blockPosition(), goal, player.isFallFlying(),
+                allowBuilding ? BuildGuidance.available(player) : 0, callback);
+    }
+
+    private static void computeAsync(ServerLevel world, BlockPos start, BlockPos goal, boolean isElytraMode,
+                                     int blocks, Consumer<PathResult> callback) {
         var server = world.getServer();
         GpsConfig config = GpsConfig.getInstance();
         boolean intelligent = config.intelligentMode;
@@ -82,7 +105,7 @@ public final class Pathfinder {
             PathResult result;
             try {
                 result = runAStar(new OfflineChunkBlockGetter(world), start, goal, isElytraMode,
-                        intelligent, water, lava);
+                        intelligent, water, lava, blocks);
             } catch (RuntimeException e) {
                 LumenGPS.LOGGER.warn("Could not compute route from {} to {}", start, goal, e);
                 result = intelligent && !isElytraMode && needsWalkingLeg(start, goal)
@@ -99,17 +122,36 @@ public final class Pathfinder {
 
     static PathResult runAStar(BlockGetter world, BlockPos start, BlockPos goal, boolean isElytraMode,
                                boolean intelligentMode, boolean allowWater, boolean allowLava) {
+        return runAStar(world, start, goal, isElytraMode, intelligentMode, allowWater, allowLava, 0);
+    }
+
+    // Reaching the same bank with more blocks left can be essential at the next gap.
+    private static final class Layer {
+        final Set<BlockPos> closed = new HashSet<>();
+        final Map<BlockPos, Double> bestG = new HashMap<>();
+    }
+
+    private static boolean dominated(Layer[] layers, int used, BlockPos pos, double cost) {
+        for (int i = 0; i <= used; i++) {
+            if (layers[i].bestG.getOrDefault(pos, Double.MAX_VALUE) <= cost) return true;
+        }
+        return false;
+    }
+
+    static PathResult runAStar(BlockGetter world, BlockPos start, BlockPos goal, boolean isElytraMode,
+                               boolean intelligentMode, boolean allowWater, boolean allowLava, int blocks) {
         boolean walking = intelligentMode && !isElytraMode;
+        int budget = walking ? Math.clamp(blocks, 0, BuildPlan.MAX_BLOCKS) : 0;
         boolean segmented = walking && needsWalkingLeg(start, goal);
         int nodeLimit = segmented ? WALKING_LEG_NODES : MAX_NODES;
         long deadline = System.currentTimeMillis() + MAX_TIME_MS;
 
         PriorityQueue<PathNode> open   = new PriorityQueue<>();
-        Set<BlockPos>           closed = new HashSet<>();
-        Map<BlockPos, Double>   bestG  = new HashMap<>();
+        Layer[] layers = new Layer[budget + 1];
+        Arrays.setAll(layers, i -> new Layer());
 
-        open.add(new PathNode(start, 0.0, heuristic(start, goal), null, 0));
-        bestG.put(start, 0.0);
+        open.add(new PathNode(start, 0.0, heuristic(start, goal), null, null));
+        layers[0].bestG.put(start, 0.0);
 
         int explored = 0;
 
@@ -123,30 +165,29 @@ public final class Pathfinder {
             }
 
             PathNode current = open.poll();
-            if (closed.contains(current.pos)) continue;
-            closed.add(current.pos);
+            Layer layer = layers[current.blocksUsed];
+            if (!layer.closed.add(current.pos)) continue;
             explored++;
 
             double remaining = heuristic(current.pos, goal);
-            if (remaining < minH) {
+            if (remaining < minH && (segmented || current.blocksUsed == 0)) {
                 minH = remaining;
                 closestNode = current;
             }
 
             if (remaining <= (isElytraMode ? 5.0 : 1.0)) {
-                List<Vec3> route = interpolate(reconstructPath(current));
-                return new PathResult(route, false);
+                return result(current, false);
             }
 
             // Keep the real goal as the heuristic. A projected intermediate goal
             // could fall inside a wall, over a ravine or at the wrong elevation.
             if (segmented && remaining < heuristic(start, goal)
                     && horizontalDistanceSquared(start, current.pos) >= WALKING_LEG * WALKING_LEG) {
-                return new PathResult(interpolate(reconstructPath(current)), false, true);
+                return result(current, true);
             }
 
             for (BlockPos nb : getNeighbours(current.pos, walking)) {
-                if (closed.contains(nb)) continue;
+                if (layer.closed.contains(nb)) continue;
                 double newG = current.g + distance(current.pos, nb);
                 if (walking) {
                     int rise = nb.getY() - current.pos.getY();
@@ -155,23 +196,37 @@ public final class Pathfinder {
                     if (rise < -1) newG += (-rise - 1) * 3 * HEURISTIC_WEIGHT;
                     if (rise > 0) newG += 2.0;
                 }
-                if (newG >= bestG.getOrDefault(nb, Double.MAX_VALUE)) continue;
+                if (dominated(layers, current.blocksUsed, nb, newG)) continue;
                 if (!canMove(world, current.pos, nb, walking, allowWater, allowLava)) continue;
                 // A turn at the rim of a hole leaves little braking room on ice.
                 if (walking && !allowWater && exposedIce(world, nb.below())) {
                     newG += 2 * HEURISTIC_WEIGHT;
-                    if (newG >= bestG.getOrDefault(nb, Double.MAX_VALUE)) continue;
+                    if (dominated(layers, current.blocksUsed, nb, newG)) continue;
                 }
 
-                bestG.put(nb, newG);
-                open.add(new PathNode(nb, newG, HEURISTIC_WEIGHT * heuristic(nb, goal), current, 0));
+                layer.bestG.put(nb, newG);
+                open.add(new PathNode(nb, newG, HEURISTIC_WEIGHT * heuristic(nb, goal), current, null));
+            }
+
+            if (current.blocksUsed >= budget) continue;
+            BlockPos bank = current.pos.below();
+            for (Direction direction : Direction.Plane.HORIZONTAL) {
+                BuildPlan build = BuildPlan.find(world, bank, direction, budget - current.blocksUsed);
+                if (build == null) continue;
+                BlockPos landing = build.landing();
+                int used = current.blocksUsed + build.length();
+                double cost = current.g + distance(current.pos, landing) + BUILD_SETUP_COST + PLACE_COST * build.length();
+                if (build.kind() == BuildPlan.Kind.PILLAR) cost += PILLAR_PENALTY;
+                if (layers[used].closed.contains(landing) || dominated(layers, used, landing, cost)) continue;
+                layers[used].bestG.put(landing, cost);
+                open.add(new PathNode(landing, cost, HEURISTIC_WEIGHT * heuristic(landing, goal), current, build));
             }
         }
 
         if (segmented) {
             // A shorter leg is still useful at the edge of generated terrain.
             return minH < heuristic(start, goal) - 5.0
-                    ? new PathResult(interpolate(reconstructPath(closestNode)), false, true)
+                    ? result(closestNode, true)
                     : new PathResult(List.of(), false);
         }
         if (closestNode != null && minH < heuristic(start, goal) - 5.0) {
@@ -306,9 +361,26 @@ public final class Pathfinder {
     }
 
     /** Walks parent pointers to build the ordered path from start → goal. */
+    private static PathResult result(PathNode node, boolean partial) {
+        List<BuildPlan> builds = new ArrayList<>();
+        for (PathNode n = node; n != null && n.blocksUsed > 0; n = n.parent) {
+            if (n.build != null) builds.add(n.build);
+        }
+        return new PathResult(interpolate(reconstructPath(node)), false, partial, List.copyOf(builds.reversed()));
+    }
+
     private static List<BlockPos> reconstructPath(PathNode node) {
         List<BlockPos> path = new ArrayList<>();
-        for (PathNode n = node; n != null; n = n.parent) path.add(n.pos);
+        for (PathNode n = node; n != null; n = n.parent) {
+            path.add(n.pos);
+            if (n.build == null || n.build.kind() == BuildPlan.Kind.BRIDGE) continue;
+            // Trace each tread or vertical jump instead of drawing a diagonal through the wall.
+            for (BlockPos block : n.build.placements().reversed()) {
+                if (n.build.kind() == BuildPlan.Kind.PILLAR || !n.build.placements().contains(block.above())) {
+                    path.add(block.above());
+                }
+            }
+        }
         Collections.reverse(path);
         return path;
     }

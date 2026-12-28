@@ -7,6 +7,7 @@ import com.lumengps.data.WaypointManager;
 import com.lumengps.navigation.DimensionNavigation.Point;
 import com.lumengps.navigation.LoadedPortalSearch;
 import net.minecraft.core.BlockPos;
+import com.lumengps.pathfinding.BuildGuidance;
 import com.lumengps.pathfinding.Pathfinder;
 import com.lumengps.pathfinding.PathResult;
 import com.lumengps.navigation.DimensionNavigation.Purpose;
@@ -54,7 +55,7 @@ public final class ServerGpsManager {
 
     public record ActiveRoute(List<Vec3> route, String targetName, Vec3 targetPos, boolean isElytra, String style,
                               UUID trackedPlayerUUID, long lastRecalcTime, Ticket request, Purpose purpose,
-                              boolean partial) {}
+                              boolean partial, BuildGuidance guidance) {}
 
     private final Map<UUID, ActiveRoute> activeRoutes = new ConcurrentHashMap<>();
     private final NavigationRequests requests = new NavigationRequests();
@@ -101,19 +102,20 @@ public final class ServerGpsManager {
             clear(playerId);
         } else {
             activeRoutes.put(playerId, new ActiveRoute(new ArrayList<>(result.points()), targetName, targetPos, isElytra, style,
-                    null, System.currentTimeMillis(), ticket, purpose, result.partial()));
+                    null, System.currentTimeMillis(), ticket, purpose, result.partial(), new BuildGuidance(player, result.builds())));
         }
     }
 
-    public void setTrackingRoute(Ticket ticket, ServerPlayer player, List<Vec3> route, String targetName,
+    public void setTrackingRoute(Ticket ticket, ServerPlayer player, PathResult result, String targetName,
                                  Vec3 targetPos, String style, UUID trackedPlayerUUID) {
         if (!isCurrent(ticket, player)) return;
         UUID playerId = ticket.playerId();
-        if (route.isEmpty()) {
+        if (result.isEmpty()) {
             clear(playerId);
         } else {
-            activeRoutes.put(playerId, new ActiveRoute(new ArrayList<>(route), targetName, targetPos, false, style,
-                    trackedPlayerUUID, System.currentTimeMillis(), ticket, Purpose.WAYPOINT, false));
+            activeRoutes.put(playerId, new ActiveRoute(new ArrayList<>(result.points()), targetName, targetPos, false, style,
+                    trackedPlayerUUID, System.currentTimeMillis(), ticket, Purpose.WAYPOINT, false,
+                    new BuildGuidance(player, result.builds())));
         }
     }
 
@@ -177,7 +179,7 @@ public final class ServerGpsManager {
     }
 
     private void computeCrossingLeg(ServerPlayer player, Ticket ticket, Crossing crossing, BlockPos goal, Purpose purpose) {
-        Pathfinder.computeAsync((ServerLevel) player.level(), player.blockPosition(), goal, false, result -> {
+        Pathfinder.computeAsync(player, goal, result -> {
             if (!isCurrent(ticket, player)) return;
             NavigationNotice failure = null;
             if (!GpsConfig.getInstance().enableDimensionAssist) failure = NavigationNotice.STOPPED;
@@ -312,39 +314,28 @@ public final class ServerGpsManager {
 
                 // Update target position to tracked player's current position
                 Vec3 newTargetPos = trackedPlayer.position();
+                boolean usable = routeData.guidance().update(world, player);
 
                 // Recalculate path every 5 seconds
                 long now = System.currentTimeMillis();
-                if (now - routeData.lastRecalcTime() >= RECALC_INTERVAL_MS && !recalculating.containsKey(playerId)) {
-                    Vec3 finalTargetPos = newTargetPos;
+                if ((!usable || now - routeData.lastRecalcTime() >= RECALC_INTERVAL_MS) && !recalculating.containsKey(playerId)) {
                     Ticket ticket = routeData.request();
                     recalculating.put(playerId, ticket);
-                    Pathfinder.computeAsync(
-                        world,
-                        player.blockPosition(),
-                        trackedPlayer.blockPosition(),
-                        player.isFallFlying(),
-                        result -> {
-                            recalculating.remove(playerId, ticket);
-                            if (!isCurrent(ticket, player)) return;
-                            ServerPlayer currentTarget = server.getPlayerList().getPlayer(routeData.trackedPlayerUUID());
-                            // The next tick reports the reason for cancellation to the follower.
-                            if (!GpsConfig.getInstance().enablePlayerTracking || currentTarget != trackedPlayer
-                                    || !currentTarget.level().dimension().equals(player.level().dimension())) return;
-                            if (!result.points().isEmpty()) {
-                                warnIfFallback(player, result, routeData.targetName());
-                                activeRoutes.put(playerId, new ActiveRoute(
-                                    new ArrayList<>(result.points()),
-                                    routeData.targetName(),
-                                    finalTargetPos,
-                                    false,
-                                    routeData.style(),
-                                    routeData.trackedPlayerUUID(),
-                                    System.currentTimeMillis(), ticket, Purpose.WAYPOINT, false
-                                ));
-                            }
+                    Pathfinder.computeAsync(player, trackedPlayer.blockPosition(), usable, result -> {
+                        recalculating.remove(playerId, ticket);
+                        if (!isCurrent(ticket, player)) return;
+                        ServerPlayer currentTarget = server.getPlayerList().getPlayer(routeData.trackedPlayerUUID());
+                        // The next tick reports the reason for cancellation to the follower.
+                        if (!GpsConfig.getInstance().enablePlayerTracking || currentTarget != trackedPlayer
+                                || !currentTarget.level().dimension().equals(player.level().dimension())) return;
+                        if (!result.isEmpty()) {
+                            warnIfFallback(player, result, routeData.targetName());
+                            setTrackingRoute(ticket, player, result, routeData.targetName(),
+                                    newTargetPos, routeData.style(), routeData.trackedPlayerUUID());
+                        } else if (!usable) {
+                            routeFailed(player, routeData);
                         }
-                    );
+                    });
                 } else {
                     // Update targetPos even without recalc for accurate arrival/HUD
                     activeRoutes.put(playerId, new ActiveRoute(
@@ -354,7 +345,7 @@ public final class ServerGpsManager {
                         false,
                         routeData.style(),
                         routeData.trackedPlayerUUID(),
-                        routeData.lastRecalcTime(), routeData.request(), routeData.purpose(), false
+                        routeData.lastRecalcTime(), routeData.request(), routeData.purpose(), false, routeData.guidance()
                     ));
                 }
 
@@ -362,7 +353,8 @@ public final class ServerGpsManager {
                 Vec3 targetPos = newTargetPos;
 
                 // 1. Check Arrival (closer radius for tracking: 3 blocks)
-                if (playerPos.distanceToSqr(targetPos) <= 9.0) {
+                if (!routeData.guidance().pending() && playerPos.distanceToSqr(targetPos) <= 9.0
+                        && (player.isFallFlying() || Math.abs(targetPos.y - playerPos.y) <= ARRIVAL_HEIGHT)) {
                     player.sendSystemMessage(message("follow.reached", "§aVocê alcançou %s!§r", routeData.targetName()));
                     world.playSound(null, player.blockPosition(), SoundEvents.PLAYER_LEVELUP, SoundSource.PLAYERS, 0.5f, 1.0f);
                     clear(playerId);
@@ -372,16 +364,17 @@ public final class ServerGpsManager {
                 // 2. HUD / Actionbar
                 if (GpsConfig.getInstance().showHud) {
                     int dist = (int) Math.round(Math.sqrt(playerPos.distanceToSqr(targetPos)));
+                    Component hud = Component.translatableWithFallback("lumengps.command.follow.hud",
+                            "§e%s m   §bLumenGPS   §fSeguindo %s", dist, routeData.targetName());
                     player.connection.send(new net.minecraft.network.protocol.game.ClientboundSetActionBarTextPacket(
-                            Component.translatableWithFallback("lumengps.command.follow.hud",
-                                    "§e%s m   §bLumenGPS   §fSeguindo %s", dist, routeData.targetName())));
+                            routeData.guidance().hud(hud)));
                 }
 
                 // 3. Advance route
                 advanceRoute(player, routeData.route(), WAYPOINT_SNAP_DISTANCE);
 
                 // 4. Spawn Particles
-                if (shouldSpawnParticles) {
+                if (shouldSpawnParticles && usable) {
                     SimpleParticleType pt = switch (routeData.style()) {
                         case "fire" -> ParticleTypes.FLAME;
                         case "soul" -> ParticleTypes.SOUL_FIRE_FLAME;
@@ -401,12 +394,16 @@ public final class ServerGpsManager {
             }
 
             Vec3 targetPos = routeData.targetPos();
+            if (!routeData.guidance().update(world, player)) {
+                replan(player, routeData, false);
+                continue;
+            }
 
             // 1. Check Arrival
             boolean portalApproach = routeData.purpose() == Purpose.PORTAL_APPROACH;
             double arrivalRadiusSquared = portalApproach ? 2.25 : 49.0;
             boolean walkingToWaypoint = routeData.purpose().isFinalDestination() && !player.isFallFlying();
-            if (targetPos != null && playerPos.distanceToSqr(targetPos) <= arrivalRadiusSquared
+            if (!routeData.guidance().pending() && targetPos != null && playerPos.distanceToSqr(targetPos) <= arrivalRadiusSquared
                     && (!walkingToWaypoint || Math.abs(targetPos.y - playerPos.y) <= ARRIVAL_HEIGHT)) {
                 if (routeData.purpose().isFinalDestination()) {
                     player.sendSystemMessage(message("destination_reached", "§aVocê chegou ao seu destino!§r"));
@@ -430,11 +427,12 @@ public final class ServerGpsManager {
                 Component hud = routeData.purpose().isFinalDestination()
                         ? waypointHud(dist, targetPos.y - playerPos.y, turn, routeData.targetName())
                         : notice(portalApproach ? NavigationNotice.PORTAL_HUD : NavigationNotice.HUD, dist, routeData.targetName());
-                player.connection.send(new net.minecraft.network.protocol.game.ClientboundSetActionBarTextPacket(hud));
+                player.connection.send(new net.minecraft.network.protocol.game.ClientboundSetActionBarTextPacket(
+                        routeData.guidance().hud(hud)));
             }
 
-            if (routeData.partial() && !player.isFallFlying() && player.onGround()) {
-                continueWalking(world, player, routeData);
+            if (!player.isFallFlying() && player.onGround()) {
+                continueWalking(player, routeData);
             }
 
             // 4. Spawn Particles
@@ -478,31 +476,44 @@ public final class ServerGpsManager {
         }
     }
 
-    private void continueWalking(ServerLevel world, ServerPlayer player, ActiveRoute leg) {
+    private void continueWalking(ServerPlayer player, ActiveRoute leg) {
         UUID id = player.getUUID();
         if (recalculating.containsKey(id)
                 || System.currentTimeMillis() - leg.lastRecalcTime() < RECALC_INTERVAL_MS) return;
         var points = leg.route();
         Vec3 pos = player.position();
-        if (!points.isEmpty() && pos.distanceToSqr(points.getLast()) > CONTINUE_WITHIN * CONTINUE_WITHIN
-                && pos.distanceToSqr(points.getFirst()) < REPLAN_DISTANCE * REPLAN_DISTANCE) return;
+        boolean extend = leg.partial() && (points.isEmpty()
+                || pos.distanceToSqr(points.getLast()) <= CONTINUE_WITHIN * CONTINUE_WITHIN
+                || pos.distanceToSqr(points.getFirst()) >= REPLAN_DISTANCE * REPLAN_DISTANCE);
+        if (!extend && ((player.level().getGameTime() + player.getId()) % 20 != 0
+                || !leg.guidance().hasMoreMaterials(player))) return;
 
+        replan(player, leg, true);
+    }
+
+    private void replan(ServerPlayer player, ActiveRoute leg, boolean allowBuilding) {
+        UUID id = player.getUUID();
+        if (recalculating.containsKey(id)) return;
         // Keep rendering the current leg until its successor is ready. A clear,
         // replacement, arrival or dimension change must invalidate late callbacks.
         Ticket ticket = leg.request();
         recalculating.put(id, ticket);
-        Pathfinder.computeAsync(world, player.blockPosition(), BlockPos.containing(leg.targetPos()), false, result -> {
+        Pathfinder.computeAsync(player, BlockPos.containing(leg.targetPos()), allowBuilding, result -> {
             recalculating.remove(id, ticket);
             if (!isCurrent(ticket, player) || activeRoutes.get(id) != leg) return;
             if (result.isEmpty()) {
-                clear(id);
-                player.sendSystemMessage(message("route_not_found",
-                        "Não foi possível encontrar um caminho para §e%s§r. O destino é alcançável?", leg.targetName()));
+                routeFailed(player, leg);
                 return;
             }
             setRoute(ticket, player, result, leg.targetName(), leg.targetPos(), false, leg.style(), leg.purpose());
             warnIfFallback(player, result, leg.targetName());
         });
+    }
+
+    private void routeFailed(ServerPlayer player, ActiveRoute route) {
+        clear(player.getUUID());
+        player.sendSystemMessage(message("route_not_found",
+                "Não foi possível encontrar um caminho para §e%s§r. O destino é alcançável?", route.targetName()));
     }
 
     private static String turnHint(Vec3 pos, float yaw, List<Vec3> points) {

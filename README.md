@@ -23,8 +23,21 @@ Since it is a **server-side** mod, **players do not need to install the mod on t
 - **Optimized A\* Pathfinding:** Runs on Virtual Threads with an increased node limit (400k nodes) and an 8-second timeout, ensuring the server main thread **never freezes**.
 - **Exploring on foot:** In intelligent mode, long walks use ground routes of about 64 blocks. Within 24 blocks of a leg's end, the GPS can plan the next leg using newly explored terrain. It keeps the original destination on the HUD, never forces chunks to load and reports when it cannot find a way forward.
 - **Walking directions:** Follow the gold arrow for the next turn relative to your view. The white arrow and height show the elevation difference to the destination.
+- **Building hints** appear automatically in intelligent walking mode. When building beats a detour, a private cyan particle outline marks the next block within eight blocks of you. Place it manually to advance the outline. The GPS never changes the world or consumes items.
 - **Persistent Storage:** Waypoints are stored in JSON format per-player and per-server in the server `config` directory.
 - **Automatic Route Cleanup:** The trail fades behind you as you walk. If you miss a point around a bend, the GPS can pick up the next nearby stretch on your level.
+
+### Crossing gaps and climbing ledges
+
+Building hints are on by default. Toggle **My building hints** in `/gps config`. An OP can block them for everyone with `/gps config set allowBuildHints false` and restore access with `true`. Each player's choice is saved with their player data, including while access is blocked. When hints are off, the planner skips routes that require building.
+
+Carry common building blocks such as cobblestone, dirt or planks in your inventory, hotbar or offhand. Sand, gravel, slabs and stairs do not count. A* budgets up to four placements per route leg and charges for each placement to favor short walking detours. The [standalone datapack](docs/datapack.md) considers one construction per local search.
+
+- **Bridge** across a level gap between solid banks.
+- **Steps** up a two- or three-block ledge. Follow the outline and build the taller step from the bottom up.
+- **Pillar** beside a solid ledge up to five blocks higher. Step into the outline, jump and place a block under your feet. Repeat until you can jump sideways onto the ledge. For an overhead platform, follow the trail to an open column beside it. The planner checks headroom for the jumps.
+
+The server checks planned crossings every four ticks. If materials run out or the span becomes obstructed, it recalculates without building. Picking up more materials can enable a new shortcut on an active walk. There are no placement hints while flying or in Adventure or Spectator mode. Server protections may still prevent building.
 
 ### Assisted dimension crossing (1.2.0, opt-in)
 
@@ -47,7 +60,8 @@ All commands are under the `/gps` root. The mod uses the Fabric command API, off
 | `/gps share <name> [scope]` | Shares the waypoint in public chat with an `[Adicionar]` button. |
 | `/gps remove <name>` | Deletes a saved personal waypoint (with confirmation). |
 | `/gps clear` | Clears the active visual trail from the screen. |
-| `/gps config` | Shows the shared server configuration; only OPs see toggle controls. |
+| `/gps config` | Shows your building preference and the shared settings. Only OPs can edit shared settings. |
+| `/gps config buildHints <true\|false>` | Turns your building hints on or off when the server permits them. |
 | `/gps config set <key> <true\|false>` | Changes shared server configuration (OP only, enforced on the server). |
 | `/gps server list` | Lists all server-wide waypoints. |
 | `/gps server add <name>` | Saves current position as a server-wide waypoint (OP only). |
@@ -98,10 +112,10 @@ After reading the [Minecraft EULA](https://aka.ms/MinecraftEULA), run:
 ```powershell
 .\scripts\verify-server.ps1 -AcceptMinecraftEula
 ```
-This builds the release JAR and a separate verification-only mod, downloads the official Fabric server launcher/API, and runs a new server twice on `127.0.0.1:25585`. Worlds, config fixtures and logs stay under a new `build/verification/server-<id>/` directory; both processes stop automatically. It checks command handlers with synthetic players, all ten config keys and six global admin endpoints, non-OP denial without memory/file mutation, OP save/reload, read-only menus, asynchronous routes, timed tracking recalculation, dimension/disconnect cleanup, confirmation and persistence across restart. It does not check real client connections, clickable chat rendering, visible particles or real player movement; those still require an in-game test. No testing framework is installed and the verification mod is never included in the release JAR.
+This builds the release JAR and a separate verification-only mod, downloads the official Fabric server launcher/API, and runs a new server twice on `127.0.0.1:25585`. Worlds, config fixtures and logs stay under a new `build/verification/server-<id>/` directory; both processes stop automatically. It checks command handlers with synthetic players, all eleven shared config keys and six global admin endpoints, non-OP denial without memory/file mutation, OP save/reload, personal and OP menus, asynchronous routes, timed tracking recalculation, dimension/disconnect cleanup, confirmation and persistence across restart. It does not check real client connections, clickable chat rendering, visible particles or real player movement; those still require an in-game test. No testing framework is installed and the verification mod is never included in the release JAR.
 
 #### Updating from 26.2 or 26.3
-Back up your world and the entire server `config/` directory before upgrading Minecraft. LumenGPS **1.3.0** targets **26.4.1**; replace the old mod and Fabric API JARs rather than keeping duplicate versions. The existing `config/lumengps.json`, `config/lumengps/waypoints/<uuid>.json` and `config/lumengps/server_waypoints.json` paths and JSON format are unchanged. Test on a copy first; do not open an upgraded world in an older Minecraft version.
+Back up your world and the entire server `config/` directory before upgrading Minecraft. LumenGPS **1.4.0** targets **26.4.1**; replace the old mod and Fabric API JARs rather than keeping duplicate versions. The existing `config/lumengps.json`, `config/lumengps/waypoints/<uuid>.json` and `config/lumengps/server_waypoints.json` paths and JSON format are unchanged. Test on a copy first; do not open an upgraded world in an older Minecraft version.
 
 ---
 
@@ -121,8 +135,21 @@ Como é um mod puramente **server-side**, **os jogadores não precisam instalar 
 - **Pathfinding A\* otimizado:** Roda em Virtual Threads com limite aumentado (400k nós) e tempo limite de 8 segundos, garantindo que a thread principal do servidor **nunca trave**.
 - **Exploração a pé:** No modo inteligente, caminhadas longas usam trechos terrestres de cerca de 64 blocos. A até 24 blocos do fim de cada trecho, o GPS pode calcular o próximo com o terreno recém-explorado. Ele mantém o destino original no HUD, não força o carregamento de chunks e avisa quando não encontra como avançar.
 - **Orientação a pé:** A seta dourada mostra a direção do próximo trecho em relação à câmera. A seta branca com a altura indica o desnível até o destino. Veja [como testar no seu PC](docs/teste-a-pe.md).
+- **Sugestões de construção** aparecem automaticamente no modo inteligente a pé. Quando construir compensa o desvio, um contorno ciano de partículas marca o próximo bloco a até oito blocos de você. Coloque o bloco manualmente para avançar a indicação. Só você vê o contorno. O GPS não altera o mundo nem consome itens.
 - **Armazenamento Persistente:** Waypoints salvos em formato JSON por jogador e por servidor na pasta `config` do servidor.
 - **Limpeza automática de rota:** A trilha desaparece atrás de você enquanto caminha. Se você pular um ponto numa curva, o GPS pode retomar a trilha logo adiante, no mesmo nível.
+
+### Como atravessar valas e subir paredões
+
+As sugestões começam ligadas. Alterne **Minhas sugestões de construção** em `/gps config`. Um OP pode bloquear o recurso para todos com `/gps config set allowBuildHints false` e liberá-lo com `true`. A escolha fica salva nos dados de cada jogador, inclusive durante o bloqueio. Com as sugestões desligadas, o GPS exclui do cálculo os trechos que exigem construção.
+
+Leve blocos comuns, como pedregulho, terra ou tábuas, no inventário, na barra rápida ou na mão secundária. Areia, cascalho, lajes e escadas não contam. O A* considera até quatro colocações por trecho de rota e atribui um custo a cada uma para dar preferência a desvios curtos a pé. O [datapack independente](docs/datapack.md) considera uma construção por busca local.
+
+- **Ponte** para atravessar uma vala entre margens sólidas da mesma altura.
+- **Degraus** para subir dois ou três blocos. Siga o contorno e monte o degrau mais alto de baixo para cima.
+- **Pilar** ao lado de uma borda firme até cinco blocos acima. Entre no contorno, pule e coloque um bloco sob os pés. Repita até conseguir saltar para a borda. Se a plataforma estiver diretamente acima, siga a trilha até uma coluna livre ao lado dela. O cálculo verifica o espaço necessário para os saltos.
+
+O servidor confere as travessias planejadas a cada quatro ticks. Se o material acabar ou a passagem ficar bloqueada, ele recalcula a rota sem construção. Recolher mais blocos pode liberar um atalho durante uma caminhada em andamento. As sugestões ficam desativadas durante o voo e nos modos Aventura e Espectador. Proteções de terreno ainda podem impedir a construção.
 
 ### Travessia assistida entre dimensões (1.2.0, opcional)
 
@@ -145,7 +172,8 @@ Todos os comandos ficam sob a raiz `/gps`. O mod utiliza a API de comandos do Fa
 | `/gps share <nome> [escopo]` | Compartilha o waypoint no chat público com botão `[Adicionar]`. |
 | `/gps remove <nome>` | Deleta um waypoint pessoal salvo (com confirmação). |
 | `/gps clear` | Limpa a trilha visual atual da tela. |
-| `/gps config` | Exibe a configuração compartilhada do servidor; só OPs veem controles de alteração. |
+| `/gps config` | Mostra sua preferência de construção e as configurações compartilhadas. Só OPs podem alterar as regras do servidor. |
+| `/gps config buildHints <true\|false>` | Liga ou desliga suas sugestões de construção quando o servidor permite. |
 | `/gps config set <chave> <true\|false>` | Altera a configuração compartilhada (apenas OP, com autorização no servidor). |
 | `/gps server list` | Lista todos os waypoints globais do servidor. |
 | `/gps server add <nome>` | Salva a posição atual como waypoint global do servidor (apenas OP). |
@@ -196,7 +224,7 @@ Depois de ler a [EULA do Minecraft](https://aka.ms/MinecraftEULA), execute:
 ```powershell
 .\scripts\verify-server.ps1 -AcceptMinecraftEula
 ```
-O script compila o JAR de distribuição e um mod separado somente de verificação, baixa o launcher oficial do servidor Fabric/API e executa duas vezes um servidor novo em `127.0.0.1:25585`. Mundo, configurações de teste e logs ficam em um novo diretório `build/verification/server-<id>/`; os processos encerram automaticamente. Verifica handlers com jogadores sintéticos, as dez chaves de configuração e seis comandos administrativos globais, negação a não-OP sem alteração em memória/arquivo, gravação/recarga por OP, menu de leitura, rotas assíncronas, recálculo temporizado de tracking, limpeza por dimensão/desconexão, confirmação e persistência após reiniciar. Não verifica conexões reais de clientes, renderização do chat clicável, partículas visíveis ou movimento de jogadores reais; esses pontos ainda exigem teste dentro do jogo. Nenhum framework de testes é instalado e o mod de verificação nunca integra o JAR de distribuição.
+O script compila o JAR de distribuição e um mod separado somente de verificação, baixa o launcher oficial do servidor Fabric/API e executa duas vezes um servidor novo em `127.0.0.1:25585`. Mundo, configurações de teste e logs ficam em um novo diretório `build/verification/server-<id>/`; os processos encerram automaticamente. Verifica handlers com jogadores sintéticos, as onze chaves de configuração compartilhada e seis comandos administrativos globais, negação a não-OP sem alteração em memória/arquivo, gravação/recarga por OP, menus pessoais e de OP, rotas assíncronas, recálculo temporizado de tracking, limpeza por dimensão/desconexão, confirmação e persistência após reiniciar. Não verifica conexões reais de clientes, renderização do chat clicável, partículas visíveis ou movimento de jogadores reais; esses pontos ainda exigem teste dentro do jogo. Nenhum framework de testes é instalado e o mod de verificação nunca integra o JAR de distribuição.
 
 #### Atualização a partir da 26.2 ou 26.3
-Faça backup do mundo e de toda a pasta `config/` do servidor antes de atualizar o Minecraft. O LumenGPS **1.3.0** tem como alvo **26.4.1**; substitua os JARs antigos do mod e Fabric API, sem manter versões duplicadas. Os caminhos e o formato JSON existentes de `config/lumengps.json`, `config/lumengps/waypoints/<uuid>.json` e `config/lumengps/server_waypoints.json` permanecem iguais. Teste primeiro em uma cópia; não abra um mundo atualizado em uma versão anterior do Minecraft.
+Faça backup do mundo e de toda a pasta `config/` do servidor antes de atualizar o Minecraft. O LumenGPS **1.4.0** tem como alvo **26.4.1**; substitua os JARs antigos do mod e Fabric API, sem manter versões duplicadas. Os caminhos e o formato JSON existentes de `config/lumengps.json`, `config/lumengps/waypoints/<uuid>.json` e `config/lumengps/server_waypoints.json` permanecem iguais. Teste primeiro em uma cópia; não abra um mundo atualizado em uma versão anterior do Minecraft.

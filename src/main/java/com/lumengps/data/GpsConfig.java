@@ -21,6 +21,7 @@ public class GpsConfig {
 
     // --- Configuration Options ---
     public boolean intelligentMode = true;
+    public boolean allowBuildHints = true;
     public boolean allowWater = false;
     public boolean allowLava = false;
     public boolean enableDeathWaypoint = true;

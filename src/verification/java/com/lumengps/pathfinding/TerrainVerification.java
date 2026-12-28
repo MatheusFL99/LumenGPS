@@ -36,6 +36,8 @@ public final class TerrainVerification implements BlockGetter {
         verifyCave();
         verifyMountain();
         verifyLedge();
+        verifyBridges();
+        verifyClimbs();
 
         var step = course(Blocks.STONE, 1);
         step.put(3, 2, 0, Blocks.STONE);
@@ -70,6 +72,104 @@ public final class TerrainVerification implements BlockGetter {
         PathResult crossing = ice.route(new BlockPos(15, 0, 0));
         check(!crossing.isFallback() && crossing.points().stream().anyMatch(p -> p.x == 7.5 && p.z == 1.5),
                 "prefer a buffer between the walking trail and an opening in the ice");
+    }
+
+    private static void verifyBridges() {
+        var road = course(Blocks.STONE, 0);
+        var goal = new BlockPos(15, 0, 0);
+        check(road.withBlocks(4).builds().isEmpty(), "ordinary road needs no construction");
+        for (int x = 4; x <= 5; x++) road.put(x, -1, 0, Blocks.AIR);
+        check(road.withBlocks(1).isFallback(), "insufficient inventory cannot span a gap");
+        var path = road.withBlocks(2);
+        check(!path.isFallback() && path.builds().size() == 1
+                && path.builds().getFirst().placements().getFirst().equals(new BlockPos(4, -1, 0))
+                && path.builds().getFirst().landing().equals(new BlockPos(6, 0, 0)),
+                "bridge starts beside the bank and ends on ground");
+        BuildPlan span = path.builds().getFirst();
+        check(span.passed(new BlockPos(8, 0, 0)) && !span.passed(new BlockPos(5, 0, 0))
+                && !span.passed(new BlockPos(7, 3, 0)) && !span.passed(new BlockPos(6, 0, 4)),
+                "jump past the landing counts only along the bridge on the same floor");
+        check(Pathfinder.runAStar(road, BlockPos.ZERO, goal, true, true, false, false, 4).builds().isEmpty()
+                && Pathfinder.runAStar(road, BlockPos.ZERO, goal, false, false, false, false, 4).builds().isEmpty(),
+                "no construction during flight or with intelligent mode off");
+        check(Pathfinder.runAStar(road, BlockPos.ZERO, new BlockPos(100, 0, 0), false, true, false, false, 2)
+                .builds().equals(path.builds()), "walking leg retains bridge metadata");
+        road.put(5, 1, 0, Blocks.STONE);
+        check(road.withBlocks(4).isFallback(), "blocked headroom invalidates the bridge");
+        road.put(5, 1, 0, Blocks.AIR);
+        for (Block obstacle : new Block[]{Blocks.WATER, Blocks.LAVA, Blocks.MAGMA_BLOCK, Blocks.OAK_FENCE}) {
+            road.put(5, -1, 0, obstacle);
+            check(road.withBlocks(4).isFallback(), "bridge cannot replace " + obstacle);
+        }
+        road.put(5, -1, 0, Blocks.AIR);
+        road.put(9, -1, 0, Blocks.AIR);
+        check(road.withBlocks(2).isFallback() && road.withBlocks(2).builds().isEmpty(),
+                "inventory is shared and aerial fallback never requests building");
+        check(road.withBlocks(3).builds().size() == 2, "enough material for two crossings");
+        for (int x = 3; x <= 6; x++) road.put(x, -1, 1, Blocks.STONE);
+        var detour = road.withBlocks(4);
+        check(!detour.isFallback() && detour.builds().size() == 1
+                && detour.builds().getFirst().placements().getFirst().getX() == 9, "walk around a short gap before building");
+        var wide = course(Blocks.AIR, 0);
+        check(wide.withBlocks(64).isFallback(), "never plan five placements");
+        wide.put(8, -1, 0, Blocks.STONE);
+        check(wide.withBlocks(4).builds().getFirst().length() == 4, "four-block span is supported");
+    }
+
+    private PathResult withBlocks(int count) {
+        return Pathfinder.runAStar(this, BlockPos.ZERO, new BlockPos(15, 0, 0), false, true, false, false, count);
+    }
+
+    private static TerrainVerification ledge(int height) {
+        var world = course(Blocks.STONE, height);
+        for (int x = 4; x <= 15; x++) {
+            for (int y = -1; y < height; y++) world.put(x, y, 0, Blocks.STONE);
+        }
+        return world;
+    }
+
+    private PathResult climb(int height, int count) {
+        return Pathfinder.runAStar(this, BlockPos.ZERO, new BlockPos(15, height, 0),
+                false, true, false, false, count);
+    }
+
+    private static void verifyClimbs() {
+        check(ledge(1).climb(1, 4).builds().isEmpty(), "no scaffold for a normal jump");
+        var wall = ledge(2);
+        check(wall.climb(2, 0).isFallback(), "two-high wall blocks an empty-handed walker");
+        var step = wall.climb(2, 1).builds().getFirst();
+        check(step.kind() == BuildPlan.Kind.STAIRS && step.placements().equals(java.util.List.of(new BlockPos(3, 0, 0))),
+                "one step reaches a two-high wall");
+        // A single floating full cube can itself be climbed from the side.
+        for (int x = 0; x <= 3; x++) wall.put(x, 3, 0, Blocks.STONE);
+        check(!step.valid(wall) && wall.climb(2, 4).isFallback(), "no jump under a low ceiling");
+        wall = ledge(2);
+        wall.put(3, -1, 0, Blocks.LAVA);
+        check(wall.climb(2, 4).isFallback(), "no steps over an unsafe foundation");
+        var stairs = ledge(3);
+        var plan = stairs.climb(3, 3).builds().getFirst();
+        check(plan.kind() == BuildPlan.Kind.STAIRS && plan.placements().equals(java.util.List.of(
+                new BlockPos(2, 0, 0), new BlockPos(3, 0, 0), new BlockPos(3, 1, 0))), "stairs built bottom up");
+        for (BlockPos pos : plan.placements()) {
+            check(com.lumengps.util.BlockUtil.isBuildSupport(stairs, plan.anchor(pos)), "real face to build against");
+            stairs.blocks.put(pos, Blocks.OAK_PLANKS.defaultBlockState());
+            check(plan.valid(stairs), "placed tread does not obstruct the next one");
+        }
+        check(!stairs.climb(3, 0).isFallback(), "finished stairs can be walked without additional blocks");
+        var high = ledge(4);
+        check(high.climb(4, 2).isFallback(), "pillar cannot exceed stock");
+        var pillar = high.climb(4, 3).builds().getFirst();
+        check(pillar.kind() == BuildPlan.Kind.PILLAR && pillar.length() == 3
+                && pillar.landing().equals(new BlockPos(4, 4, 0)), "pillar exits onto real ground");
+        high.put(3, 5, 0, Blocks.STONE);
+        check(!pillar.valid(high) && high.climb(4, 4).isFallback(), "pillar needs room for the last jump");
+        check(ledge(6).climb(6, 64).isFallback(), "no partial tower beyond budget");
+        var overhead = course(Blocks.STONE, 0);
+        overhead.put(0, 3, 0, Blocks.STONE);
+        var above = Pathfinder.runAStar(overhead, BlockPos.ZERO, new BlockPos(0, 4, 0),
+                false, true, false, false, 3);
+        check(!above.isFallback() && above.builds().getFirst().bank().equals(new BlockPos(1, -1, 0)),
+                "move beside an overhead platform before jumping");
     }
 
     private static void verifyWalkingLegs() {

@@ -5,6 +5,7 @@ execute unless data storage lumengps:io found run return 0
 data modify storage lumengps:io target set from storage lumengps:io user.route
 data remove storage lumengps:io target.via
 data remove storage lumengps:io target.portal
+data remove storage lumengps:io target.landing
 execute store success score #changed lg.tmp run data modify storage lumengps:io target set from storage lumengps:io found
 execute if score #changed lg.tmp matches 1 run return 0
 function lumengps:dimension

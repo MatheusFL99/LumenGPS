@@ -1,11 +1,13 @@
 package com.lumengps.verification;
 
+import com.lumengps.LumenGPS;
 import com.lumengps.ServerGpsManager;
 import com.lumengps.data.GpsConfig;
 import com.lumengps.data.ServerWaypointManager;
 import com.lumengps.data.WaypointManager;
 import com.lumengps.navigation.DimensionNavigation.Purpose;
 import com.lumengps.pathfinding.PathResult;
+import com.lumengps.pathfinding.BuildGuidance;
 import com.mojang.authlib.GameProfile;
 import net.fabricmc.api.ModInitializer;
 import net.fabricmc.fabric.api.event.lifecycle.v1.ServerLifecycleEvents;
@@ -14,6 +16,7 @@ import net.minecraft.commands.CommandSource;
 import net.minecraft.commands.CommandSourceStack;
 import net.minecraft.commands.ParseContext;
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.particles.DustParticleOptions;
 import net.minecraft.network.Connection;
 import net.minecraft.network.chat.ClickEvent;
 import net.minecraft.network.chat.Component;
@@ -51,10 +54,12 @@ public final class ServerVerification implements ModInitializer {
     private static final UUID PLAYER = UUID.fromString("00000000-0000-0000-0000-000000000001");
     private static final UUID TARGET = UUID.fromString("00000000-0000-0000-0000-000000000002");
     private static final List<String> CONFIG_KEYS = List.of("enablePlayerTracking", "intelligentMode", "allowWater",
-            "allowLava", "enableDeathWaypoint", "enableLightPillar", "requireCompass", "showHud", "confirmOverwrite", "enableDimensionAssist");
+            "allowLava", "enableDeathWaypoint", "enableLightPillar", "requireCompass", "showHud", "confirmOverwrite", "enableDimensionAssist",
+            "allowBuildHints");
     private final List<String> passed = new ArrayList<>();
     private final Capture output = new Capture();
     private final List<Packet<?>> packets = new ArrayList<>();
+    private final List<Packet<?>> observerPackets = new ArrayList<>();
     private final List<Component> received = new ArrayList<>();
     private ServerPlayer player;
     private ServerPlayer target;
@@ -197,6 +202,42 @@ public final class ServerVerification implements ModInitializer {
             server.overworld().setBlock(new BlockPos(6, y, 0), Blocks.STONE.defaultBlockState(), 2);
         }
         check(server.overworld().getBlockState(new BlockPos(6, -60, 0)).is(Blocks.STONE), "wall fixture installed");
+        // A raised road in the loaded chunk, with two missing floor blocks.
+        for (int x = 0; x <= 14; x++) {
+            server.overworld().setBlock(new BlockPos(x, -49, 4),
+                    (x == 2 || x == 3 ? Blocks.AIR : Blocks.STONE).defaultBlockState(), 2);
+        }
+        player.setPos(0.5, -48, 4.5);
+        player.getInventory().setItem(10, new ItemStack(Items.SAND, 16));
+        player.setItemInHand(InteractionHand.MAIN_HAND, new ItemStack(Items.OAK_SLAB, 16));
+        check(BuildGuidance.available(player) == 0, "falling and partial blocks excluded");
+        player.getInventory().setItem(10, new ItemStack(Items.COBBLESTONE));
+        player.setItemInHand(InteractionHand.OFF_HAND, new ItemStack(Items.OAK_PLANKS));
+        check(BuildGuidance.available(player) == 2, "backpack and offhand count once");
+        command(server, "gps config buildHints false");
+        check(BuildGuidance.available(player) == 0 && LumenGPS.wantsBuildHints(target)
+                && menuCommands().equals(List.of("/gps config buildHints true")), "opt-out affects only the requesting player");
+        opCommand(server, "gps config set allowBuildHints false");
+        command(server, "gps config buildHints true");
+        check(output.hasKey("config.buildHintsBlocked") && !LumenGPS.wantsBuildHints(player),
+                "server ban rejects a stale personal toggle");
+        command(server, "gps config");
+        check(output.hasKey("config.buildHintsBlocked") && menuCommands().isEmpty(), "blocked menu has no personal action");
+        opCommand(server, "gps config set allowBuildHints true");
+        check(BuildGuidance.available(player) == 0, "lifting a ban preserves opt-out");
+        command(server, "gps config buildHints true");
+        check(BuildGuidance.available(player) == 2, "player can enable hints again");
+        personal.add("bridge", new BlockPos(6, -48, 4), "minecraft:overworld", "glow");
+        personal.add("bridgefar", new BlockPos(14, -48, 4), "minecraft:overworld", "glow");
+        packets.clear();
+        observerPackets.clear();
+        command(server, "gps go bridgefar");
+        stage = -9;
+        running = true;
+        deadline = System.currentTimeMillis() + 30_000;
+    }
+
+    private void startContinuation() {
         packets.clear();
         // An exhausted walking leg is not an arrival. Observe the next leg through
         // outgoing particles and the HUD without inspecting the stored path.
@@ -207,14 +248,86 @@ public final class ServerVerification implements ModInitializer {
                 new PathResult(List.of(player.position().add(0, 1, 0)), false, true),
                 "continuation", new Vec3(16.5, -60, 0.5), false, "glow", Purpose.WAYPOINT);
         stage = -1;
-        running = true;
         deadline = System.currentTimeMillis() + 30_000;
+    }
+
+    private static List<ClientboundLevelParticlesPacket> outlines(List<Packet<?>> source) {
+        return source.stream().filter(ClientboundLevelParticlesPacket.class::isInstance)
+                .map(ClientboundLevelParticlesPacket.class::cast)
+                .filter(p -> p.particle() instanceof DustParticleOptions).toList();
     }
 
     private void advance(MinecraftServer server) throws Exception {
         if (System.currentTimeMillis() > deadline) throw new AssertionError("Async route timed out at stage " + stage);
         var gps = ServerGpsManager.getInstance();
+        if (stage == -2) {
+            if (gps.isActive(PLAYER)) return;
+            check(outlines(packets).isEmpty(), "completed bridge stops hints and allows arrival");
+            player.setItemInHand(InteractionHand.MAIN_HAND, ItemStack.EMPTY);
+            player.setPos(0.5, -60, 0.5);
+            startContinuation();
+            return;
+        }
         if (!gps.isActive(PLAYER)) return;
+        if (stage == -9) {
+            if (outlines(packets).isEmpty()) return;
+            opCommand(server, "gps config set allowBuildHints false");
+            packets.clear();
+            stage++;
+            return;
+        }
+        if (stage == -8) {
+            if (trackingRoute().guidance().pending()) return;
+            check(outlines(packets).isEmpty() && BuildGuidance.available(player) == 0 && LumenGPS.wantsBuildHints(player),
+                    "server ban replans active route without outlines or loss of preference");
+            opCommand(server, "gps config set allowBuildHints true");
+            player.setOnGround(true);
+            stage++;
+            return;
+        }
+        if (stage == -7) {
+            player.setOnGround(true);
+            if (outlines(packets).isEmpty()) return;
+            player.getInventory().setItem(10, ItemStack.EMPTY);
+            packets.clear();
+            stage++;
+            return;
+        }
+        if (stage == -6) {
+            if (trackingRoute().guidance().pending()) return;
+            check(outlines(packets).isEmpty() && trackingRoute().route().stream().anyMatch(p -> p.y > -45),
+                    "losing material suppresses hints and replans without a bridge");
+            player.getInventory().setItem(10, new ItemStack(Items.COBBLESTONE));
+            stage++;
+            return;
+        }
+        if (stage == -5) {
+            player.setOnGround(true);
+            if (outlines(packets).isEmpty()) return;
+            check(trackingRoute().guidance().pending(), "restocking enables a bridge on the active route");
+            packets.clear();
+            command(server, "gps go bridge");
+            stage++;
+            return;
+        }
+        if (stage == -4 || stage == -3) {
+            var dust = outlines(packets);
+            if (dust.isEmpty()) return;
+            int x = stage == -4 ? 2 : 3;
+            check(dust.size() == 44 && dust.stream().allMatch(p -> p.x() >= x && p.x() <= x + 1
+                            && p.y() >= -49 && p.y() <= -48 && p.z() >= 4 && p.z() <= 5)
+                            && outlines(observerPackets).isEmpty(),
+                    "private outline for next floor block " + x + " even within arrival radius");
+            BlockPos missing = new BlockPos(x, -49, 4);
+            check(server.overworld().getBlockState(missing).isAir() && BuildGuidance.available(player) == 4 - x,
+                    "guidance does not place or consume block " + x);
+            server.overworld().setBlock(missing, Blocks.COBBLESTONE.defaultBlockState(), 2);
+            if (stage == -4) player.getInventory().setItem(10, ItemStack.EMPTY);
+            else player.setItemInHand(InteractionHand.OFF_HAND, ItemStack.EMPTY);
+            packets.clear();
+            stage++;
+            return;
+        }
         if (stage == -1) {
             player.setOnGround(true);
             boolean resumed = packets.stream().filter(ClientboundLevelParticlesPacket.class::isInstance)
@@ -363,15 +476,15 @@ public final class ServerVerification implements ModInitializer {
                 "non-OP cannot reactivate administrator-disabled tracking");
 
         opCommand(server, "gps config");
-        List<String> toggles = menuCommands();
+        List<String> toggles = menuCommands().stream().filter(c -> c.startsWith("/gps config set ")).toList();
         check(toggles.size() == CONFIG_KEYS.size() && CONFIG_KEYS.stream().allMatch(key -> toggles.stream()
-                .anyMatch(c -> c.startsWith("/gps config set " + key + " "))), "OP menu exposes all ten toggles");
+                .anyMatch(c -> c.startsWith("/gps config set " + key + " "))), "OP menu exposes all server toggles");
         for (String toggle : toggles) verifyDeniedConfig(server, toggle.substring(1), "OP menu command " + toggle);
         command(server, "gps config");
-        check(output.hasKey("config.header") && !output.hasKey("config.toggle") && menuCommands().isEmpty(),
-                "non-OP config menu is readable without mutation controls");
+        check(output.hasKey("config.header") && menuCommands().equals(List.of("/gps config buildHints false")),
+                "non-OP config menu allows only the personal toggle, enabled by default");
         check(output.messages.stream().map(Component::getString).mapToLong(s -> s.lines().filter(l -> l.contains("§7- ")).count()).sum()
-                == CONFIG_KEYS.size(), "non-OP config menu shows all ten current values");
+                == CONFIG_KEYS.size(), "non-OP config menu shows all shared values");
 
         for (String key : CONFIG_KEYS) {
             Map<String, Boolean> before = configState();
@@ -424,10 +537,12 @@ public final class ServerVerification implements ModInitializer {
 
     private Map<String, Boolean> configState() {
         var c = GpsConfig.getInstance();
-        return Map.of("intelligentMode", c.intelligentMode, "allowWater", c.allowWater, "allowLava", c.allowLava,
+        var state = new LinkedHashMap<>(Map.of("intelligentMode", c.intelligentMode, "allowWater", c.allowWater, "allowLava", c.allowLava,
                 "enableDeathWaypoint", c.enableDeathWaypoint, "enableLightPillar", c.enableLightPillar,
                 "requireCompass", c.requireCompass, "showHud", c.showHud, "confirmOverwrite", c.confirmOverwrite,
-                "enablePlayerTracking", c.enablePlayerTracking, "enableDimensionAssist", c.enableDimensionAssist);
+                "enablePlayerTracking", c.enablePlayerTracking, "enableDimensionAssist", c.enableDimensionAssist));
+        state.put("allowBuildHints", c.allowBuildHints);
+        return state;
     }
 
     private Map<String, com.lumengps.data.Waypoint> globalState() {
@@ -468,7 +583,10 @@ public final class ServerVerification implements ModInitializer {
         player.setPos(x, -60, 0.5);
         player.connection = new ServerGamePacketListenerImpl(server, new Connection(PacketFlow.SERVERBOUND), player,
                 CommonListenerCookie.createInitial(profile, false)) {
-            @Override public void send(Packet<?> packet) { packets.add(packet); }
+            @Override public void send(Packet<?> packet) {
+                packets.add(packet);
+                if (id.equals(TARGET)) observerPackets.add(packet);
+            }
         };
         server.getPlayerList().getPlayers().add(player);
         server.getPlayerList().getPlayersByUUID().put(id, player);

@@ -1,3 +1,4 @@
+execute if score #br.jump lg.tmp matches 1 run return run title @s actionbar {text:"Pule e coloque o bloco sob os pés",color:"aqua"}
 # Scale before squaring so even opposite world edges fit signed scores.
 scoreboard players set #factor lg.tmp 1
 execute store result score #dx lg.tmp run data get storage lumengps:io target.x

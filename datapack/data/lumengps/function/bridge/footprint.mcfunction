@@ -1,0 +1,16 @@
+particle minecraft:dust{color:[0.149,0.929,1.0],scale:0.55} ~ ~0.04 ~ 0 0 0 0 1 force @s
+particle minecraft:dust{color:[0.149,0.929,1.0],scale:0.55} ~ ~0.04 ~0.25 0 0 0 0 1 force @s
+particle minecraft:dust{color:[0.149,0.929,1.0],scale:0.55} ~ ~0.04 ~0.5 0 0 0 0 1 force @s
+particle minecraft:dust{color:[0.149,0.929,1.0],scale:0.55} ~ ~0.04 ~0.75 0 0 0 0 1 force @s
+particle minecraft:dust{color:[0.149,0.929,1.0],scale:0.55} ~ ~0.04 ~1 0 0 0 0 1 force @s
+particle minecraft:dust{color:[0.149,0.929,1.0],scale:0.55} ~0.25 ~0.04 ~ 0 0 0 0 1 force @s
+particle minecraft:dust{color:[0.149,0.929,1.0],scale:0.55} ~0.25 ~0.04 ~1 0 0 0 0 1 force @s
+particle minecraft:dust{color:[0.149,0.929,1.0],scale:0.55} ~0.5 ~0.04 ~ 0 0 0 0 1 force @s
+particle minecraft:dust{color:[0.149,0.929,1.0],scale:0.55} ~0.5 ~0.04 ~1 0 0 0 0 1 force @s
+particle minecraft:dust{color:[0.149,0.929,1.0],scale:0.55} ~0.75 ~0.04 ~ 0 0 0 0 1 force @s
+particle minecraft:dust{color:[0.149,0.929,1.0],scale:0.55} ~0.75 ~0.04 ~1 0 0 0 0 1 force @s
+particle minecraft:dust{color:[0.149,0.929,1.0],scale:0.55} ~1 ~0.04 ~ 0 0 0 0 1 force @s
+particle minecraft:dust{color:[0.149,0.929,1.0],scale:0.55} ~1 ~0.04 ~0.25 0 0 0 0 1 force @s
+particle minecraft:dust{color:[0.149,0.929,1.0],scale:0.55} ~1 ~0.04 ~0.5 0 0 0 0 1 force @s
+particle minecraft:dust{color:[0.149,0.929,1.0],scale:0.55} ~1 ~0.04 ~0.75 0 0 0 0 1 force @s
+particle minecraft:dust{color:[0.149,0.929,1.0],scale:0.55} ~1 ~0.04 ~1 0 0 0 0 1 force @s

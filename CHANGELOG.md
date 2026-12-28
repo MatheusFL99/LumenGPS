@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.4.0] - 2026-12-28
+
+### Added
+- Intelligent walking routes can suggest manual bridges, steps and pillars, with a private cyan outline for the next placement.
+- Personal building-hint preferences and an administrator-wide allowBuildHints policy, for Fabric and the vanilla datapack.
+- Material-aware planning, placement budgets, headroom checks and automatic replanning as blocks are placed or inventory changes.
+
+### Fixed
+- Avoid premature arrival on a different floor or while a planned climb is unfinished.
+- Keep walking detours and construction hints out of flight, Adventure and Spectator modes.
+
 ## [1.3.0] - 2026-12-28
 
 ### Added

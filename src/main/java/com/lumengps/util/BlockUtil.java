@@ -48,6 +48,12 @@ public final class BlockUtil {
         return fluid.isEmpty() || (allowWater && fluid.is(Fluids.WATER)) || (allowLava && fluid.is(Fluids.LAVA));
     }
 
+    public static boolean isBuildSupport(BlockGetter world, BlockPos pos) {
+        BlockState state = world.getBlockState(pos);
+        return !state.isAir() && !world.isOutsideBuildHeight(pos)
+                && state.isCollisionShapeFullBlock(world, pos) && isSafe(state, false, false);
+    }
+
     public static boolean isClear(BlockGetter world, BlockPos pos, boolean allowWater, boolean allowLava) {
         if (world.isOutsideBuildHeight(pos)) return false;
         BlockState state = world.getBlockState(pos);
