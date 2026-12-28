@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.3.0] - 2026-12-28
+
+### Added
+- Plan long walks in ground-level sections as new terrain becomes available. Keep the destination distance visible while recalculating.
+- Show the next turn in gold and the destination elevation difference in white on the vanilla action bar.
+
+### Fixed
+- Resume trails after missed points, keep uphill guidance visible, and prefer walking paths away from openings in ice.
+- Improve clearance checks around obstacles, arrival on different floors, command feedback, permission checks and clickable waypoint actions.
+
+## [1.2.1] - 2026-12-18
+
 ### Changed
 - Target Minecraft Java 26.4.1 with Fabric Loader 0.20.1, Fabric API 0.170.0+26.4.1, Loom 1.20.1 and Gradle 9.9.2.
 - Use serializable Minecraft command arguments and permission checks, server-side waypoint suggestions and direct fluid checks.

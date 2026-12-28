@@ -48,13 +48,17 @@ public class LumenGPS implements ModInitializer {
         // Death Waypoint Listener
         ServerLivingEntityEvents.AFTER_DEATH.register((entity, source) -> {
             if (entity instanceof ServerPlayer player) {
+                ServerGpsManager.getInstance().clear(player.getUUID());
                 if (GpsConfig.getInstance().enableDeathWaypoint) {
                     try {
                         String name = "death";
                         BlockPos pos = player.blockPosition();
                         String dim = player.level().dimension().identifier().toString();
                         WaypointManager.get(player.getUUID()).add(name, pos, dim, "soul");
-                        player.sendSystemMessage(net.minecraft.network.chat.Component.literal("§b[LumenGPS]§r Local da morte salvo como waypoint §e'death'§r em " + pos.toShortString()));
+                        player.sendSystemMessage(net.minecraft.network.chat.Component.literal("§b[LumenGPS]§r ")
+                                .append(net.minecraft.network.chat.Component.translatableWithFallback(
+                                        "lumengps.command.death_waypoint_saved", "Local da morte salvo como waypoint §e'death'§r."))
+                                .append(" (" + pos.toShortString() + ")"));
                     } catch (Exception e) {
                         LOGGER.error("Failed to save death waypoint", e);
                     }

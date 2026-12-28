@@ -192,11 +192,16 @@ public final class NavigationUnitTest {
         check(reloaded.enableDimensionAssist && !reloaded.confirmOverwrite, "new flag round-trips without resetting old fields");
         JsonObject english = gson.fromJson(Files.readString(Path.of("src/main/resources/assets/lumengps/lang/en_us.json")), JsonObject.class);
         JsonObject portuguese = gson.fromJson(Files.readString(Path.of("src/main/resources/assets/lumengps/lang/pt_br.json")), JsonObject.class);
+        equal(english.keySet(), portuguese.keySet(), "same translation keys in both languages");
+        for (String key : english.keySet()) {
+            String en = english.get(key).getAsString();
+            String pt = portuguese.get(key).getAsString();
+            check(!en.isBlank() && !pt.isBlank() && placeholders(en) == placeholders(pt),
+                    "nonempty translations with matching placeholders: " + key);
+        }
         for (NavigationNotice notice : NavigationNotice.values()) {
             check(english.has(notice.key()) && portuguese.has(notice.key()), "both language resources include " + notice.key());
             equal(portuguese.get(notice.key()).getAsString(), notice.fallback(), "vanilla fallback matches Portuguese resource: " + notice);
-            String en = english.get(notice.key()).getAsString();
-            check(!en.isBlank() && placeholders(en) == placeholders(notice.fallback()), "matching translation placeholders: " + notice);
         }
     }
 

@@ -4,16 +4,20 @@ import com.lumengps.data.GpsConfig;
 import com.lumengps.data.Waypoint;
 import com.lumengps.data.WaypointManager;
 import com.lumengps.data.ServerWaypointManager;
-import com.lumengps.pathfinding.PathResult;
 import com.lumengps.pathfinding.Pathfinder;
 import com.lumengps.ServerGpsManager;
 import com.lumengps.navigation.DimensionNavigation;
 import com.lumengps.navigation.NavigationNotice;
 import com.mojang.brigadier.CommandDispatcher;
+import com.mojang.brigadier.arguments.StringArgumentType;
+import com.mojang.brigadier.builder.LiteralArgumentBuilder;
+import com.mojang.brigadier.exceptions.CommandSyntaxException;
+import com.mojang.brigadier.suggestion.SuggestionProvider;
 import net.minecraft.commands.CommandBuildContext;
 import net.minecraft.commands.CommandPermissionLevels;
 import net.minecraft.commands.CommandSourceStack;
 import net.minecraft.commands.Commands;
+import net.minecraft.commands.arguments.BooleanArgument;
 import net.minecraft.commands.arguments.IntegerArgument;
 import net.minecraft.commands.arguments.StringArgument;
 import net.minecraft.commands.arguments.coordinates.BlockPosArgument;
@@ -25,45 +29,38 @@ import net.minecraft.network.chat.HoverEvent;
 import net.minecraft.network.chat.MutableComponent;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.server.level.ServerLevel;
+import net.minecraft.world.item.Items;
 import net.minecraft.world.phys.Vec3;
 
 import java.util.List;
+import java.util.Locale;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
+import java.util.function.Consumer;
 
 public final class GpsCommand {
 
     private static final String PREFIX = "§b[LumenGPS]§r ";
+
+    private static final Set<String> RESERVED = Set.of("help", "add", "addcord", "add_overwrite",
+            "add_overwrite_cancel", "import", "go", "remove", "remove_confirm", "share", "clear",
+            "list", "config", "server", "follow");
+    private static final List<String> CONFIG_KEYS = List.of("intelligentMode", "allowWater", "allowLava",
+            "enableDeathWaypoint", "enableLightPillar", "requireCompass", "showHud", "confirmOverwrite",
+            "enablePlayerTracking", "enableDimensionAssist");
 
     private GpsCommand() {}
 
     public static void register(CommandDispatcher<CommandSourceStack> dispatcher,
                                 CommandBuildContext registryAccess) {
 
-        dispatcher.register(
-            Commands.literal("gps")
-                .executes(ctx -> {
-                    sendHelp(ctx.getSource());
-                    return 1;
-                })
+        var gps = Commands.literal("gps")
+                .executes(ctx -> sendHelp(ctx.getSource()))
+                .then(Commands.literal("help").executes(ctx -> sendHelp(ctx.getSource())))
                 .then(Commands.argument("shortcut_name", StringArgument.string())
-                    .suggests(SuggestionProviders.serverOnly((server, ctx, builder) -> {
-                        if (ctx.getSource().entity() instanceof ServerPlayer player) {
-                            List<String> subCmds = List.of("help", "add", "addcord", "add_overwrite", "add_overwrite_cancel", "go", "remove", "remove_confirm", "share", "clear", "list", "config", "server");
-                            String rem = builder.getRemaining().toLowerCase(java.util.Locale.ROOT);
-                            WaypointManager.get(player.getUUID()).listNames().stream()
-                                .filter(n -> !subCmds.contains(n.toLowerCase(java.util.Locale.ROOT)))
-                                .filter(n -> n.toLowerCase(java.util.Locale.ROOT).startsWith(rem))
-                                .forEach(builder::suggest);
-                            ServerWaypointManager.getInstance().listNames().stream()
-                                .filter(n -> !subCmds.contains(n.toLowerCase(java.util.Locale.ROOT)))
-                                .filter(n -> n.toLowerCase(java.util.Locale.ROOT).startsWith(rem))
-                                .forEach(builder::suggest);
-                        }
-                        return builder.buildFuture();
-                    }))
-                    .executes(ctx -> navigateTo(ctx.getSource(), StringArgument.getString(ctx, "shortcut_name"), null)))
-                // /gps config
+                    .suggests(waypointSuggestions(true, true, true))
+                    .executes(ctx -> selectWaypoint(ctx.getSource(), StringArgument.getString(ctx, "shortcut_name"), null, false)))
                 .then(Commands.literal("config")
                     .executes(ctx -> {
                         sendConfigMenu(ctx.getSource());
@@ -71,148 +68,25 @@ public final class GpsCommand {
                     })
                     .then(Commands.literal("set").requires(Commands.hasPermission(CommandPermissionLevels.LEVEL_GAMEMASTERS))
                         .then(Commands.argument("key", StringArgument.word())
-                            .then(Commands.argument("value", StringArgument.word())
-                                .executes(ctx -> {
-                                    String key = StringArgument.getString(ctx, "key");
-                                    boolean val = Boolean.parseBoolean(StringArgument.getString(ctx, "value"));
-                                    GpsConfig config = GpsConfig.getInstance();
-                                    
-                                    switch (key) {
-                                        case "intelligentMode" -> config.intelligentMode = val;
-                                        case "allowWater" -> config.allowWater = val;
-                                        case "allowLava" -> config.allowLava = val;
-                                        case "enableDeathWaypoint" -> config.enableDeathWaypoint = val;
-                                        case "enableLightPillar" -> config.enableLightPillar = val;
-                                        case "requireCompass" -> config.requireCompass = val;
-                                        case "showHud" -> config.showHud = val;
-                                        case "confirmOverwrite" -> config.confirmOverwrite = val;
-                                        case "enablePlayerTracking" -> config.enablePlayerTracking = val;
-                                        case "enableDimensionAssist" -> {
-                                            config.enableDimensionAssist = val;
-                                            if (!val) ServerGpsManager.getInstance().stopAssistance(ctx.getSource().getServer());
-                                        }
-                                    }
-                                    config.save();
-                                    sendConfigMenu(ctx.getSource());
-                                    return 1;
-                                })
-                            )
-                        )
-                    )
-                )
-
-                // /gps help
-                .then(Commands.literal("help")
+                            .suggests(choices(CONFIG_KEYS))
+                            .then(Commands.argument("value", BooleanArgument.bool())
+                                .executes(ctx -> setConfig(ctx.getSource(), StringArgument.getString(ctx, "key"),
+                                        BooleanArgument.getBool(ctx, "value")))))))
+                .then(waypointAction("go", false))
+                .then(waypointAction("share", true))
+                .then(waypointInput("import", false))
+                .then(Commands.literal("clear")
                     .executes(ctx -> {
-                        sendHelp(ctx.getSource());
-                        return 1;
+                        ServerGpsManager.getInstance().clear(ctx.getSource().getPlayerOrException().getUUID());
+                        return success(ctx.getSource(), tr("route_cleared", "Rota limpa."));
                     }))
-
-                // /gps add <name>
-                .then(Commands.literal("add")
-                    .then(Commands.argument("name", StringArgument.string())
-                        .executes(ctx -> {
-                            ServerPlayer p = ctx.getSource().getPlayerOrException();
-                            return addWaypoint(ctx.getSource(), StringArgument.getString(ctx, "name"), p.blockPosition(), p.level().dimension().identifier().toString(), "glow");
-                        })
-                    )
-                )
-                // /gps addcord <name> <coordinates>
-                .then(Commands.literal("addcord")
-                    .then(Commands.argument("name", StringArgument.string())
-                        .then(Commands.argument("coordinates", BlockPosArgument.blockPos())
-                            .executes(ctx -> {
-                                ServerPlayer p = ctx.getSource().getPlayerOrException();
-                                String n = StringArgument.getString(ctx, "name");
-                                BlockPos pos = BlockPosArgument.getBlockPos(ctx, "coordinates");
-                                return addWaypoint(ctx.getSource(), n, pos, p.level().dimension().identifier().toString(), "glow");
-                            })
-                        )
-                    )
-                )
-                // /gps add_overwrite <name> <x> <y> <z> <dim> <style>
-                .then(Commands.literal("add_overwrite")
-                    .then(Commands.argument("name", StringArgument.string())
-                        .then(Commands.argument("x", IntegerArgument.integer())
-                            .then(Commands.argument("y", IntegerArgument.integer())
-                                .then(Commands.argument("z", IntegerArgument.integer())
-                                    .then(Commands.argument("dim", StringArgument.string())
-                                        .then(Commands.argument("style", StringArgument.word())
-                                            .executes(ctx -> {
-                                                String n = StringArgument.getString(ctx, "name");
-                                                int x = IntegerArgument.getInteger(ctx, "x");
-                                                int y = IntegerArgument.getInteger(ctx, "y");
-                                                int z = IntegerArgument.getInteger(ctx, "z");
-                                                String dim = StringArgument.getString(ctx, "dim");
-                                                String style = StringArgument.getString(ctx, "style");
-                                                addWaypointDirectly(ctx.getSource(), n, new BlockPos(x, y, z), dim, style);
-                                                return 1;
-                                            })
-                                        )
-                                    )
-                                )
-                            )
-                        )
-                    )
-                )
-                // /gps add_overwrite_cancel <name>
-                .then(Commands.literal("add_overwrite_cancel")
-                    .then(Commands.argument("name", StringArgument.string())
-                        .executes(ctx -> {
-                            String n = StringArgument.getString(ctx, "name");
-                            ctx.getSource().sendSuccess(() -> Component.literal(PREFIX + "Sobrescrita de '" + n + "' cancelada."), false);
-                            return 1;
-                        })
-                    )
-                )
-                // /gps go <name> [scope]
-                .then(Commands.literal("go")
-                    .then(Commands.argument("name", StringArgument.string())
-                        .suggests(SuggestionProviders.serverOnly((server, ctx, builder) -> {
-                            if (ctx.getSource().entity() instanceof ServerPlayer player) {
-                                String prefix = builder.getRemaining().toLowerCase(java.util.Locale.ROOT);
-                                WaypointManager.get(player.getUUID()).listNames().stream()
-                                    .filter(n -> n.toLowerCase(java.util.Locale.ROOT).startsWith(prefix))
-                                    .forEach(builder::suggest);
-                                ServerWaypointManager.getInstance().listNames().stream()
-                                    .filter(n -> n.toLowerCase(java.util.Locale.ROOT).startsWith(prefix))
-                                    .forEach(builder::suggest);
-                            }
-                            return builder.buildFuture();
-                        }))
-                        .executes(ctx -> navigateTo(ctx.getSource(), StringArgument.getString(ctx, "name"), null))
-                        .then(Commands.argument("scope", StringArgument.word())
-                            .executes(ctx -> navigateTo(ctx.getSource(), StringArgument.getString(ctx, "name"), StringArgument.getString(ctx, "scope"))))
-                    )
-                )
-
-                // /gps share <name> [scope]
-                .then(Commands.literal("share")
-                    .then(Commands.argument("name", StringArgument.string())
-                        .suggests(SuggestionProviders.serverOnly((server, ctx, builder) -> {
-                            if (ctx.getSource().entity() instanceof ServerPlayer player) {
-                                String prefix = builder.getRemaining().toLowerCase(java.util.Locale.ROOT);
-                                WaypointManager.get(player.getUUID()).listNames().stream()
-                                    .filter(n -> n.toLowerCase(java.util.Locale.ROOT).startsWith(prefix))
-                                    .forEach(builder::suggest);
-                                ServerWaypointManager.getInstance().listNames().stream()
-                                    .filter(n -> n.toLowerCase(java.util.Locale.ROOT).startsWith(prefix))
-                                    .forEach(builder::suggest);
-                            }
-                            return builder.buildFuture();
-                        }))
-                        .executes(ctx -> shareWaypoint(ctx.getSource(), StringArgument.getString(ctx, "name"), null))
-                        .then(Commands.argument("scope", StringArgument.word())
-                            .executes(ctx -> shareWaypoint(ctx.getSource(), StringArgument.getString(ctx, "name"), StringArgument.getString(ctx, "scope"))))
-                    )
-                )
-
+                .then(Commands.literal("list").executes(ctx -> listWaypoints(ctx.getSource(), false)))
                 // /gps follow <player>
                 .then(Commands.literal("follow")
                     .then(Commands.argument("player", StringArgument.word())
                         .suggests(SuggestionProviders.serverOnly((server, ctx, builder) -> {
-                            if (ctx.getSource().entity() instanceof ServerPlayer sender) {
-                                String prefix = builder.getRemaining().toLowerCase(java.util.Locale.ROOT);
+                            if (GpsConfig.getInstance().enablePlayerTracking && ctx.getSource().entity() instanceof ServerPlayer sender) {
+                                String prefix = builder.getRemaining().toLowerCase(Locale.ROOT);
                                 server.getPlayerList().getPlayers().stream()
                                     .filter(p -> !p.equals(sender))
                                     .map(ServerPlayer::getScoreboardName)
@@ -223,645 +97,422 @@ public final class GpsCommand {
                         }))
                         .executes(ctx -> followPlayer(ctx.getSource(), StringArgument.getString(ctx, "player")))
                     )
-                )
+                );
+        var server = Commands.literal("server")
+                .then(Commands.literal("list").executes(ctx -> listWaypoints(ctx.getSource(), true)));
+        registerMutations(gps, false);
+        registerMutations(server, true);
+        dispatcher.register(gps.then(server));
+    }
 
-                // /gps remove <name>
-                .then(Commands.literal("remove")
-                    .then(Commands.argument("name", StringArgument.string())
-                        .suggests(SuggestionProviders.serverOnly((server, ctx, builder) -> {
-                            if (ctx.getSource().entity() instanceof ServerPlayer player) {
-                                String prefix = builder.getRemaining().toLowerCase(java.util.Locale.ROOT);
-                                WaypointManager.get(player.getUUID()).listNames().stream()
-                                    .filter(n -> n.toLowerCase(java.util.Locale.ROOT).startsWith(prefix))
-                                    .forEach(builder::suggest);
-                            }
-                            return builder.buildFuture();
-                        }))
-                        .executes(ctx -> {
-                            try {
-                                ServerPlayer player = ctx.getSource().getPlayerOrException();
-                                String name = StringArgument.getString(ctx, "name");
-                                if (WaypointManager.get(player.getUUID()).getWaypoint(name).isEmpty()) {
-                                    ctx.getSource().sendFailure(Component.literal(PREFIX + "Waypoint '" + name + "' não encontrado."));
-                                    return 0;
-                                }
-                                
-                                MutableComponent msg = Component.literal(PREFIX + "Apagar '" + name + "'? ");
-                                msg.append(Component.literal("§a[Sim]§r")
-                                    .withStyle(s -> s
-                                        .withClickEvent(new ClickEvent.RunCommand("/gps remove_confirm \"" + name.replace("\"", "\\\"") + "\""))
-                                        .withHoverEvent(new HoverEvent.ShowText(Component.literal("Confirmar exclusão")))));
-                                msg.append(Component.literal(" §7[Cancelar]§r")
-                                    .withStyle(s -> s
-                                        .withClickEvent(new ClickEvent.RunCommand("/gps list"))
-                                        .withHoverEvent(new HoverEvent.ShowText(Component.literal("Cancelar")))));
-                                        
-                                ctx.getSource().sendSuccess(() -> msg, false);
-                            } catch (Exception e) {}
-                            return 1;
-                        })
-                    )
-                )
+    private static void registerMutations(LiteralArgumentBuilder<CommandSourceStack> parent, boolean global) {
+        var add = Commands.literal("add")
+                .then(Commands.argument("name", StringArgument.string()).executes(ctx -> {
+                    ServerPlayer player = ctx.getSource().getPlayerOrException();
+                    return save(ctx.getSource(), StringArgument.getString(ctx, "name"), player.blockPosition(),
+                            player.level().dimension().identifier().toString(), "glow", global, false);
+                }));
+        var addCord = Commands.literal("addcord")
+                .then(Commands.argument("name", StringArgument.string())
+                    .then(Commands.argument("coordinates", BlockPosArgument.blockPos()).executes(ctx -> {
+                        ServerPlayer player = ctx.getSource().getPlayerOrException();
+                        return save(ctx.getSource(), StringArgument.getString(ctx, "name"),
+                                BlockPosArgument.getBlockPos(ctx, "coordinates"),
+                                player.level().dimension().identifier().toString(), "glow", global, false);
+                    })));
+        var cancel = Commands.literal("add_overwrite_cancel")
+                .then(Commands.argument("name", StringArgument.string())
+                    .executes(ctx -> success(ctx.getSource(), tr("overwrite_cancelled", "Sobrescrita de '%s' cancelada.", StringArgument.getString(ctx, "name")))));
+        var remove = Commands.literal("remove")
+                .then(Commands.argument("name", StringArgument.string())
+                    .suggests(waypointSuggestions(!global, global, false))
+                    .executes(ctx -> remove(ctx.getSource(), StringArgument.getString(ctx, "name"), global, false)));
+        var confirm = Commands.literal("remove_confirm")
+                .then(Commands.argument("name", StringArgument.string())
+                    .executes(ctx -> remove(ctx.getSource(), StringArgument.getString(ctx, "name"), global, true)));
+        for (var command : List.of(add, addCord, waypointInput("add_overwrite", global), cancel, remove, confirm)) {
+            if (global) command.requires(Commands.hasPermission(CommandPermissionLevels.LEVEL_GAMEMASTERS));
+            parent.then(command);
+        }
+    }
 
-                // /gps remove_confirm <name>
-                .then(Commands.literal("remove_confirm")
-                    .then(Commands.argument("name", StringArgument.string())
-                        .executes(ctx -> {
-                            try {
-                                ServerPlayer player = ctx.getSource().getPlayerOrException();
-                                String name = StringArgument.getString(ctx, "name");
-                                WaypointManager.get(player.getUUID()).remove(name);
-                                ctx.getSource().sendSuccess(() -> Component.literal(PREFIX + "Waypoint '" + name + "' removido."), false);
-                            } catch (Exception e) {}
-                            return 1;
-                        })
-                    )
-                )
+    private static LiteralArgumentBuilder<CommandSourceStack> waypointInput(String action, boolean global) {
+        return Commands.literal(action)
+                .then(Commands.argument("name", StringArgument.string())
+                    .then(Commands.argument("x", IntegerArgument.integer())
+                        .then(Commands.argument("y", IntegerArgument.integer())
+                            .then(Commands.argument("z", IntegerArgument.integer())
+                                .then(Commands.argument("dim", StringArgument.string())
+                                    .then(Commands.argument("style", StringArgument.word()).executes(ctx -> {
+                                        BlockPos pos = new BlockPos(IntegerArgument.getInteger(ctx, "x"),
+                                                IntegerArgument.getInteger(ctx, "y"), IntegerArgument.getInteger(ctx, "z"));
+                                        return save(ctx.getSource(), StringArgument.getString(ctx, "name"), pos,
+                                                StringArgument.getString(ctx, "dim"), StringArgument.getString(ctx, "style"),
+                                                global, action.equals("add_overwrite"));
+                                    })))))));
+    }
 
-                // /gps clear
-                .then(Commands.literal("clear")
-                    .executes(ctx -> {
-                        try {
-                            ServerPlayer player = ctx.getSource().getPlayerOrException();
-                            ServerGpsManager.getInstance().clear(player.getUUID());
-                            ctx.getSource().sendSuccess(() -> Component.literal(PREFIX).append("Rota limpa."), false);
-                        } catch (Exception e) {}
-                        return 1;
-                    }))
+    private static LiteralArgumentBuilder<CommandSourceStack> waypointAction(String action, boolean share) {
+        return Commands.literal(action)
+                .then(Commands.argument("name", StringArgument.string())
+                    .suggests(waypointSuggestions(true, true, false))
+                    .executes(ctx -> selectWaypoint(ctx.getSource(), StringArgument.getString(ctx, "name"), null, share))
+                    .then(Commands.argument("scope", StringArgument.word())
+                        .suggests(choices(List.of("personal", "server")))
+                        .executes(ctx -> selectWaypoint(ctx.getSource(), StringArgument.getString(ctx, "name"),
+                                StringArgument.getString(ctx, "scope"), share))));
+    }
 
-                // /gps list
-                .then(Commands.literal("list")
-                    .executes(ctx -> {
-                        try {
-                            ServerPlayer player = ctx.getSource().getPlayerOrException();
-                            List<String> names = WaypointManager.get(player.getUUID()).listNames();
-                            List<String> serverNames = ServerWaypointManager.getInstance().listNames();
-                            
-                            if (names.isEmpty() && serverNames.isEmpty()) {
-                                ctx.getSource().sendSuccess(() -> Component.literal(PREFIX).append("Nenhum waypoint salvo."), false);
-                            } else {
-                                if (!names.isEmpty()) {
-                                    ctx.getSource().sendSuccess(() -> Component.literal("§b=== Seus Waypoints ===§r\n"), false);
-                                    for (String name : names) {
-                                        MutableComponent line = Component.literal("§7- §e" + name + "§r ");
-                                        
-                                        MutableComponent goBtn = Component.literal("§a[Ir]§r")
-                                            .withStyle(s -> s
-                                                .withClickEvent(new ClickEvent.RunCommand("/gps go \"" + name.replace("\"", "\\\"") + "\""))
-                                                .withHoverEvent(new HoverEvent.ShowText(Component.literal("Navegar até " + name))));
-                                                
-                                        MutableComponent shareBtn = Component.literal(" §b[Compartilhar]§r")
-                                            .withStyle(s -> s
-                                                .withClickEvent(new ClickEvent.RunCommand("/gps share \"" + name.replace("\"", "\\\"") + "\""))
-                                                .withHoverEvent(new HoverEvent.ShowText(Component.literal("Compartilhar " + name + " no chat"))));
-                                                
-                                        MutableComponent removeBtn = Component.literal(" §c[Remover]§r")
-                                            .withStyle(s -> s
-                                                .withClickEvent(new ClickEvent.RunCommand("/gps remove \"" + name.replace("\"", "\\\"") + "\""))
-                                                .withHoverEvent(new HoverEvent.ShowText(Component.literal("Apagar " + name))));
-                                                
-                                        line.append(goBtn).append(shareBtn).append(removeBtn);
-                                        ctx.getSource().sendSuccess(() -> line, false);
-                                    }
-                                }
-                                
-                                if (!serverNames.isEmpty()) {
-                                    ctx.getSource().sendSuccess(() -> Component.literal("\n§d=== Waypoints do Servidor ===§r\n"), false);
-                                    boolean isOp = isOp(ctx.getSource());
-                                    for (String name : serverNames) {
-                                        MutableComponent line = Component.literal("§7- §d" + name + "§r ");
-                                        
-                                        MutableComponent goBtn = Component.literal("§a[Ir]§r")
-                                            .withStyle(s -> s
-                                                .withClickEvent(new ClickEvent.RunCommand("/gps go \"" + name.replace("\"", "\\\"") + "\""))
-                                                .withHoverEvent(new HoverEvent.ShowText(Component.literal("Navegar até " + name))));
-                                                
-                                        MutableComponent shareBtn = Component.literal(" §b[Compartilhar]§r")
-                                            .withStyle(s -> s
-                                                .withClickEvent(new ClickEvent.RunCommand("/gps share \"" + name.replace("\"", "\\\"") + "\""))
-                                                .withHoverEvent(new HoverEvent.ShowText(Component.literal("Compartilhar " + name + " no chat"))));
-                                                
-                                        line.append(goBtn).append(shareBtn);
-                                        
-                                        if (isOp) {
-                                            MutableComponent removeBtn = Component.literal(" §c[Remover]§r")
-                                                .withStyle(s -> s
-                                                    .withClickEvent(new ClickEvent.RunCommand("/gps server remove \"" + name.replace("\"", "\\\"") + "\""))
-                                                    .withHoverEvent(new HoverEvent.ShowText(Component.literal("Apagar do servidor: " + name))));
-                                            line.append(removeBtn);
-                                        }
-                                        ctx.getSource().sendSuccess(() -> line, false);
-                                    }
-                                }
-                            }
-                        } catch (Exception e) {}
-                        return 1;
-                    }))
+    private static SuggestionProvider<CommandSourceStack> choices(List<String> values) {
+        return SuggestionProviders.serverOnly((server, ctx, builder) -> {
+            String prefix = builder.getRemaining().toLowerCase(Locale.ROOT);
+            values.stream().filter(value -> value.toLowerCase(Locale.ROOT).startsWith(prefix)).forEach(builder::suggest);
+            return builder.buildFuture();
+        });
+    }
 
-                // /gps server
-                .then(Commands.literal("server")
-                    .then(Commands.literal("list")
-                        .executes(ctx -> {
-                            try {
-                                List<String> names = ServerWaypointManager.getInstance().listNames();
-                                if (names.isEmpty()) {
-                                    ctx.getSource().sendSuccess(() -> Component.literal(PREFIX).append("Nenhum waypoint de servidor salvo."), false);
-                                } else {
-                                    ctx.getSource().sendSuccess(() -> Component.literal("§b=== Waypoints do Servidor ===§r\n"), false);
-                                    boolean isOp = isOp(ctx.getSource());
-                                    for (String name : names) {
-                                        MutableComponent line = Component.literal("§7- §e" + name + "§r ");
-                                        
-                                        MutableComponent goBtn = Component.literal("§a[Ir]§r")
-                                            .withStyle(s -> s
-                                                .withClickEvent(new ClickEvent.RunCommand("/gps go \"" + name.replace("\"", "\\\"") + "\""))
-                                                .withHoverEvent(new HoverEvent.ShowText(Component.literal("Navegar até " + name))));
-                                                
-                                        MutableComponent shareBtn = Component.literal(" §b[Compartilhar]§r")
-                                            .withStyle(s -> s
-                                                .withClickEvent(new ClickEvent.RunCommand("/gps share \"" + name.replace("\"", "\\\"") + "\""))
-                                                .withHoverEvent(new HoverEvent.ShowText(Component.literal("Compartilhar " + name + " no chat"))));
-                                                
-                                        line.append(goBtn).append(shareBtn);
-                                        
-                                        if (isOp) {
-                                            MutableComponent removeBtn = Component.literal(" §c[Remover]§r")
-                                                .withStyle(s -> s
-                                                    .withClickEvent(new ClickEvent.RunCommand("/gps server remove \"" + name.replace("\"", "\\\"") + "\""))
-                                                    .withHoverEvent(new HoverEvent.ShowText(Component.literal("Apagar do servidor: " + name))));
-                                            line.append(removeBtn);
-                                        }
-                                        
-                                        ctx.getSource().sendSuccess(() -> line, false);
-                                    }
-                                }
-                            } catch (Exception e) {}
-                            return 1;
-                        })
-                    )
-                    .then(Commands.literal("add").requires(Commands.hasPermission(CommandPermissionLevels.LEVEL_GAMEMASTERS))
-                        .then(Commands.argument("name", StringArgument.string())
-                            .executes(ctx -> {
-                                ServerPlayer p = ctx.getSource().getPlayerOrException();
-                                return addServerWaypoint(ctx.getSource(), StringArgument.getString(ctx, "name"), p.blockPosition(), p.level().dimension().identifier().toString(), "glow");
-                            })
-                        )
-                    )
-                    .then(Commands.literal("addcord").requires(Commands.hasPermission(CommandPermissionLevels.LEVEL_GAMEMASTERS))
-                        .then(Commands.argument("name", StringArgument.string())
-                            .then(Commands.argument("coordinates", BlockPosArgument.blockPos())
-                                .executes(ctx -> {
-                                    ServerPlayer p = ctx.getSource().getPlayerOrException();
-                                    String n = StringArgument.getString(ctx, "name");
-                                    BlockPos pos = BlockPosArgument.getBlockPos(ctx, "coordinates");
-                                    return addServerWaypoint(ctx.getSource(), n, pos, p.level().dimension().identifier().toString(), "glow");
-                                })
-                            )
-                        )
-                    )
-                    .then(Commands.literal("add_overwrite").requires(Commands.hasPermission(CommandPermissionLevels.LEVEL_GAMEMASTERS))
-                        .then(Commands.argument("name", StringArgument.string())
-                            .then(Commands.argument("x", IntegerArgument.integer())
-                                .then(Commands.argument("y", IntegerArgument.integer())
-                                    .then(Commands.argument("z", IntegerArgument.integer())
-                                        .then(Commands.argument("dim", StringArgument.string())
-                                            .then(Commands.argument("style", StringArgument.word())
-                                                .executes(ctx -> {
-                                                    String n = StringArgument.getString(ctx, "name");
-                                                    int x = IntegerArgument.getInteger(ctx, "x");
-                                                    int y = IntegerArgument.getInteger(ctx, "y");
-                                                    int z = IntegerArgument.getInteger(ctx, "z");
-                                                    String dim = StringArgument.getString(ctx, "dim");
-                                                    String style = StringArgument.getString(ctx, "style");
-                                                    addServerWaypointDirectly(ctx.getSource(), n, new BlockPos(x, y, z), dim, style);
-                                                    return 1;
-                                                })
-                                            )
-                                        )
-                                    )
-                                )
-                            )
-                        )
-                    )
-                    .then(Commands.literal("add_overwrite_cancel").requires(Commands.hasPermission(CommandPermissionLevels.LEVEL_GAMEMASTERS))
-                        .then(Commands.argument("name", StringArgument.string())
-                            .executes(ctx -> {
-                                String n = StringArgument.getString(ctx, "name");
-                                ctx.getSource().sendSuccess(() -> Component.literal(PREFIX + "Sobrescrita do waypoint do servidor '" + n + "' cancelada."), false);
-                                return 1;
-                            })
-                        )
-                    )
-                    .then(Commands.literal("remove").requires(Commands.hasPermission(CommandPermissionLevels.LEVEL_GAMEMASTERS))
-                        .then(Commands.argument("name", StringArgument.string())
-                            .suggests(SuggestionProviders.serverOnly((server, ctx, builder) -> {
-                                try {
-                                    String prefix = builder.getRemaining().toLowerCase(java.util.Locale.ROOT);
-                                    ServerWaypointManager.getInstance().listNames().stream()
-                                        .filter(n -> n.toLowerCase(java.util.Locale.ROOT).startsWith(prefix))
-                                        .forEach(builder::suggest);
-                                } catch (Exception e) {}
-                                return builder.buildFuture();
-                            }))
-                            .executes(ctx -> {
-                                try {
-                                    String name = StringArgument.getString(ctx, "name");
-                                    if (ServerWaypointManager.getInstance().getWaypoint(name).isEmpty()) {
-                                        ctx.getSource().sendFailure(Component.literal(PREFIX + "Waypoint do servidor '" + name + "' não encontrado."));
-                                        return 0;
-                                    }
-                                    
-                                    MutableComponent msg = Component.literal(PREFIX + "Apagar waypoint de servidor '" + name + "'? ");
-                                    msg.append(Component.literal("§a[Sim]§r")
-                                        .withStyle(s -> s
-                                            .withClickEvent(new ClickEvent.RunCommand("/gps server remove_confirm \"" + name.replace("\"", "\\\"") + "\""))
-                                            .withHoverEvent(new HoverEvent.ShowText(Component.literal("Confirmar exclusão global")))));
-                                    msg.append(Component.literal(" §7[Cancelar]§r")
-                                        .withStyle(s -> s
-                                            .withClickEvent(new ClickEvent.RunCommand("/gps server list"))
-                                            .withHoverEvent(new HoverEvent.ShowText(Component.literal("Cancelar")))));
-                                            
-                                    ctx.getSource().sendSuccess(() -> msg, false);
-                                } catch (Exception e) {}
-                                return 1;
-                            })
-                        )
-                    )
-                    .then(Commands.literal("remove_confirm").requires(Commands.hasPermission(CommandPermissionLevels.LEVEL_GAMEMASTERS))
-                        .then(Commands.argument("name", StringArgument.string())
-                            .executes(ctx -> {
-                                try {
-                                    String name = StringArgument.getString(ctx, "name");
-                                    ServerWaypointManager.getInstance().remove(name);
-                                    ctx.getSource().sendSuccess(() -> Component.literal(PREFIX + "Waypoint do servidor '" + name + "' removido."), false);
-                                } catch (Exception e) {}
-                                return 1;
-                            })
-                        )
-                    )
-                )
-        );
+    private static SuggestionProvider<CommandSourceStack> waypointSuggestions(boolean personal, boolean global, boolean shortcut) {
+        return SuggestionProviders.serverOnly((server, ctx, builder) -> {
+            String prefix = builder.getRemaining().toLowerCase(Locale.ROOT);
+            Consumer<String> suggest = name -> {
+                if (shortcut && RESERVED.contains(name.toLowerCase(Locale.ROOT))) return;
+                String escaped = StringArgumentType.escapeIfRequired(name);
+                if (prefix.startsWith("\"") && !escaped.startsWith("\"")) escaped = "\"" + escaped + "\"";
+                if (escaped.toLowerCase(Locale.ROOT).startsWith(prefix) || name.toLowerCase(Locale.ROOT).startsWith(prefix)) {
+                    builder.suggest(escaped);
+                }
+            };
+            if (personal && ctx.getSource().entity() instanceof ServerPlayer player) {
+                WaypointManager.get(player.getUUID()).listNames().forEach(suggest);
+            }
+            if (global) ServerWaypointManager.getInstance().listNames().forEach(suggest);
+            return builder.buildFuture();
+        });
+    }
+
+    private static int setConfig(CommandSourceStack source, String key, boolean val) {
+        GpsConfig config = GpsConfig.getInstance();
+        switch (key) {
+            case "intelligentMode" -> config.intelligentMode = val;
+            case "allowWater" -> config.allowWater = val;
+            case "allowLava" -> config.allowLava = val;
+            case "enableDeathWaypoint" -> config.enableDeathWaypoint = val;
+            case "enableLightPillar" -> config.enableLightPillar = val;
+            case "requireCompass" -> config.requireCompass = val;
+            case "showHud" -> config.showHud = val;
+            case "confirmOverwrite" -> config.confirmOverwrite = val;
+            case "enablePlayerTracking" -> config.enablePlayerTracking = val;
+            case "enableDimensionAssist" -> {
+                config.enableDimensionAssist = val;
+                if (!val) ServerGpsManager.getInstance().stopAssistance(source.getServer());
+            }
+            default -> { return failure(source, tr("invalid_key", "Configuração desconhecida '%s'. Consulte /gps config.", key)); }
+        }
+        config.save();
+        sendConfigMenu(source);
+        return 1;
     }
 
     private static void sendConfigMenu(CommandSourceStack source) {
         GpsConfig c = GpsConfig.getInstance();
         boolean canEdit = isOp(source);
-        MutableComponent text = Component.literal("\n§e=== Configurações do LumenGPS ===§r\n");
-        text.append(makeToggleRow("Modo Inteligente", "intelligentMode", c.intelligentMode, canEdit));
-        text.append(makeToggleRow("Permitir Água", "allowWater", c.allowWater, canEdit));
-        text.append(makeToggleRow("Permitir Lava", "allowLava", c.allowLava, canEdit));
-        text.append(makeToggleRow("Waypoint de Morte", "enableDeathWaypoint", c.enableDeathWaypoint, canEdit));
-        text.append(makeToggleRow("Pilar de Luz", "enableLightPillar", c.enableLightPillar, canEdit));
-        text.append(makeToggleRow("Requer Bússola", "requireCompass", c.requireCompass, canEdit));
-        text.append(makeToggleRow("Mostrar HUD (Actionbar)", "showHud", c.showHud, canEdit));
-        text.append(makeToggleRow("Confirmar Sobrescrita", "confirmOverwrite", c.confirmOverwrite, canEdit));
-        text.append(makeToggleRow("Rastreamento de Jogadores", "enablePlayerTracking", c.enablePlayerTracking, canEdit));
+        MutableComponent text = tr("config.header", "\n§e=== Configurações do LumenGPS ===§r\n");
+        text.append(makeToggleRow(tr("config.intelligentMode", "Modo inteligente"), "intelligentMode", c.intelligentMode, canEdit));
+        text.append(makeToggleRow(tr("config.allowWater", "Permitir água"), "allowWater", c.allowWater, canEdit));
+        text.append(makeToggleRow(tr("config.allowLava", "Permitir lava"), "allowLava", c.allowLava, canEdit));
+        text.append(makeToggleRow(tr("config.enableDeathWaypoint", "Waypoint de morte"), "enableDeathWaypoint", c.enableDeathWaypoint, canEdit));
+        text.append(makeToggleRow(tr("config.enableLightPillar", "Pilar de luz"), "enableLightPillar", c.enableLightPillar, canEdit));
+        text.append(makeToggleRow(tr("config.requireCompass", "Exigir bússola"), "requireCompass", c.requireCompass, canEdit));
+        text.append(makeToggleRow(tr("config.showHud", "Mostrar distância na tela"), "showHud", c.showHud, canEdit));
+        text.append(makeToggleRow(tr("config.confirmOverwrite", "Confirmar sobrescrita"), "confirmOverwrite", c.confirmOverwrite, canEdit));
+        text.append(makeToggleRow(tr("config.enablePlayerTracking", "Rastreamento de jogadores"), "enablePlayerTracking", c.enablePlayerTracking, canEdit));
         text.append(makeToggleRow(notice(NavigationNotice.CONFIG_LABEL), "enableDimensionAssist", c.enableDimensionAssist, canEdit));
         source.sendSuccess(() -> text, false);
     }
 
-    private static Component makeToggleRow(String label, String key, boolean current, boolean canEdit) {
-        return makeToggleRow(Component.literal(label), key, current, canEdit);
-    }
-
     private static Component makeToggleRow(Component label, String key, boolean current, boolean canEdit) {
-        String state = current ? "§aLIGADO " : "§cDESLIGADO ";
-        MutableComponent row = Component.literal("§7- ").append(label).append(": " + state + " ");
+        MutableComponent row = Component.literal("§7- ").append(label).append(": ")
+                .append(current ? tr("config.on", "§aLIGADO§r") : tr("config.off", "§cDESLIGADO§r"));
         if (canEdit) {
-            row.append(Component.literal("§e[Alternar]§r\n")
-                .withStyle(style -> style
-                    .withClickEvent(new ClickEvent.RunCommand("/gps config set " + key + " " + !current))
-                    .withHoverEvent(new HoverEvent.ShowText(Component.literal("Clique para alternar")))
-                ));
-        } else {
-            row.append("\n");
+            row.append(button(tr("config.toggle", " §e[Alternar]§r"), "/gps config set " + key + " " + !current, tr("config.hint", "Clique para alternar")));
         }
-        return row;
+        return row.append("\n");
     }
 
     private static Component notice(NavigationNotice notice, Object... args) {
         return Component.translatableWithFallback(notice.key(), notice.fallback(), args);
     }
 
-    private static void sendHelp(CommandSourceStack source) {
-        source.sendSuccess(() -> Component.literal("§b=== Ajuda do LumenGPS ===§r\n" +
-                "/gps add <nome> - Salvar waypoint na posição atual\n" +
-                "/gps addcord <nome> <x y z> - Salvar coordenadas específicas\n" +
-                "/gps go <nome> - Navegar até waypoint\n" +
-                "/gps follow <jogador> - Rastrear jogador em tempo real\n" +
-                "/gps clear - Limpar rota atual\n" +
-                "/gps list - Listar waypoints\n" +
-                "/gps config - Abrir menu de configurações\n").append(notice(NavigationNotice.HELP)), false);
+    private static int sendHelp(CommandSourceStack source) {
+        MutableComponent help = tr("help.header", "§e=== Comandos LumenGPS ===§r")
+                .append("\n").append(tr("help.add", "§b/gps add <nome>§r - Salva sua posição. Use aspas em nomes com espaços."))
+                .append("\n").append(tr("help.addcord", "§b/gps addcord <nome> <x> <y> <z>§r - Salva coordenadas."))
+                .append("\n").append(tr("help.go", "§b/gps go <nome> [personal|server]§r ou §b/gps <nome>§r - Inicia uma rota."))
+                .append("\n").append(tr("help.share", "§b/gps share <nome> [personal|server]§r - Compartilha no chat público."))
+                .append("\n").append(tr("help.remove", "§b/gps remove <nome>§r - Pede confirmação para apagar um waypoint pessoal."))
+                .append("\n").append(tr("help.list", "§b/gps list§r - Lista seus waypoints e os do servidor. §b/gps server list§r mostra apenas os do servidor."))
+                .append("\n").append(tr("help.follow", "§b/gps follow <jogador>§r - Rota para outro jogador em tempo real."))
+                .append("\n").append(tr("help.clear", "§b/gps clear§r - Cancela a navegação."))
+                .append("\n").append(tr("help.config", "§b/gps config§r - Mostra as configurações do servidor."));
+        if (isOp(source)) {
+            help.append("\n").append(tr("help.admin",
+                    "§b/gps server add <nome>§r, §b/gps server addcord <nome> <x> <y> <z>§r e "
+                    + "§b/gps server remove <nome>§r - Gerenciam os waypoints globais.\n"
+                    + "§b/gps config set <chave> <true|false>§r - Altera uma configuração."));
+            help.append("\n").append(notice(NavigationNotice.HELP));
+        } else {
+            help.append("\n").append(tr("help.assist", "Com a assistência ativa, a rota entre Overworld e Nether continua após a travessia manual do portal."));
+        }
+        source.sendSuccess(() -> help, false);
+        return 1;
     }
 
-    private static int addWaypoint(CommandSourceStack source, String name, BlockPos pos, String dim, String style) {
-        try {
-            ServerPlayer player = source.getPlayerOrException();
-            WaypointManager wm = WaypointManager.get(player.getUUID());
-            if (GpsConfig.getInstance().confirmOverwrite && wm.getWaypoint(name).isPresent()) {
-                MutableComponent msg = Component.literal(PREFIX + "Waypoint '" + name + "' já existe. Deseja sobrescrever? ");
-                
-                String cmdOk = String.format("/gps add_overwrite \"%s\" %d %d %d \"%s\" %s",
-                        name.replace("\"", "\\\""), pos.getX(), pos.getY(), pos.getZ(), dim, style);
-                String cmdCancel = String.format("/gps add_overwrite_cancel \"%s\"",
-                        name.replace("\"", "\\\""));
-                
-                msg.append(Component.literal("§a[Sim]§r")
-                    .withStyle(s -> s
-                        .withClickEvent(new ClickEvent.RunCommand(cmdOk))
-                        .withHoverEvent(new HoverEvent.ShowText(Component.literal("Sobrescrever waypoint existente")))));
-                
-                msg.append(Component.literal(" §c[Cancelar]§r")
-                    .withStyle(s -> s
-                        .withClickEvent(new ClickEvent.RunCommand(cmdCancel))
-                        .withHoverEvent(new HoverEvent.ShowText(Component.literal("Cancelar sobrescrita")))));
-                
-                source.sendSuccess(() -> msg, false);
+    private static MutableComponent tr(String key, String fallback, Object... args) {
+        return Component.translatableWithFallback("lumengps.command." + key, fallback, args);
+    }
+
+    private static int failure(CommandSourceStack source, Component message) {
+        source.sendFailure(Component.literal(PREFIX).append(message));
+        return 0;
+    }
+
+    private static int success(CommandSourceStack source, Component message) {
+        source.sendSuccess(() -> Component.literal(PREFIX).append(message), false);
+        return 1;
+    }
+
+    private static Component button(MutableComponent label, String command, Component hint) {
+        return label.withStyle(style -> style.withClickEvent(new ClickEvent.RunCommand(command))
+                .withHoverEvent(new HoverEvent.ShowText(hint)));
+    }
+
+    private static int listWaypoints(CommandSourceStack source, boolean onlyServer) throws CommandSyntaxException {
+        List<String> personal = onlyServer ? List.of() : WaypointManager.get(source.getPlayerOrException().getUUID()).listNames();
+        List<String> global = ServerWaypointManager.getInstance().listNames();
+        if (personal.isEmpty() && global.isEmpty()) {
+            return success(source, onlyServer
+                    ? tr("server.empty", "Nenhum waypoint salvo no servidor.")
+                    : tr("no_waypoints_saved", "Nenhum waypoint salvo ainda. Use §e/gps add <nome>§r."));
+        }
+        if (!personal.isEmpty()) source.sendSuccess(() -> tr("list.personal", "§b=== Seus waypoints ===§r"), false);
+        personal.forEach(name -> listEntry(source, name, false));
+        if (!global.isEmpty()) source.sendSuccess(() -> tr("list.server", "§d=== Waypoints do servidor ===§r"), false);
+        global.forEach(name -> listEntry(source, name, true));
+        return 1;
+    }
+
+    private static void listEntry(CommandSourceStack source, String name, boolean global) {
+        String arg = StringArgumentType.escapeIfRequired(name);
+        String scoped = arg + (global ? " server" : " personal");
+        MutableComponent line = Component.literal((global ? "§7- §d" : "§7- §e") + name + "§r ")
+                .append(button(tr("list.go", "§a[Ir]§r"), "/gps go " + scoped, tr("list.go_hint", "Clique para navegar até '%s'", name)))
+                .append(button(tr("list.share", " §b[Compartilhar]§r"), "/gps share " + scoped, tr("list.share_hint", "Clique para compartilhar '%s' no chat", name)));
+        if (!global || isOp(source)) {
+            line.append(button(tr("list.remove", " §c[Remover]§r"), (global ? "/gps server remove " : "/gps remove ") + arg,
+                    tr("list.remove_hint", "Pedir confirmação para apagar '%s'", name)));
+        }
+        source.sendSuccess(() -> line, false);
+    }
+
+    private static int remove(CommandSourceStack source, String name, boolean global, boolean confirmed)
+            throws CommandSyntaxException {
+        var server = ServerWaypointManager.getInstance();
+        var personal = global ? null : WaypointManager.get(source.getPlayerOrException().getUUID());
+        if (confirmed) {
+            boolean removed = global ? server.remove(name) : personal.remove(name);
+            if (!removed) return failure(source, tr("no_waypoint_found", "Nenhum waypoint chamado §e%s§r encontrado.", name));
+            return success(source, global
+                    ? tr("server.removed", "Waypoint do servidor '%s' removido.", name)
+                    : tr("waypoint_removed", "Waypoint §e%s§r removido.", name));
+        }
+        if ((global ? server.getWaypoint(name) : personal.getWaypoint(name)).isEmpty()) {
+            return failure(source, tr("no_waypoint_found", "Nenhum waypoint chamado §e%s§r encontrado.", name));
+        }
+        String root = global ? "/gps server " : "/gps ";
+        MutableComponent prompt = Component.literal(PREFIX)
+                .append(global
+                    ? tr("server.remove_prompt", "Apagar o waypoint '%s' para todo o servidor? ", name)
+                    : tr("remove_confirm_prompt", "Apagar o waypoint pessoal '%s'? ", name))
+                .append(button(tr("yes", "§a[Sim]§r"), root + "remove_confirm " + StringArgumentType.escapeIfRequired(name),
+                        tr("remove_confirm_yes_hint", "Confirmar exclusão de '%s'", name)))
+                .append(button(tr("cancel", " §7[Cancelar]§r"), root + "list", tr("remove_confirm_cancel_hint", "Cancelar — manter o waypoint")));
+        source.sendSuccess(() -> prompt, false);
+        return 1;
+    }
+
+    private static boolean validDestination(CommandSourceStack source, String dimension, BlockPos pos) {
+        for (ServerLevel level : source.getServer().getAllLevels()) {
+            if (level.dimension().identifier().toString().equals(dimension)) {
+                return level.isInWorldBounds(pos) && level.getWorldBorder().isWithinBounds(pos);
+            }
+        }
+        return false;
+    }
+
+    private static String waypointCommand(String command, String name, BlockPos pos, String dim, String style) {
+        return command + " " + StringArgumentType.escapeIfRequired(name) + " " + pos.getX() + " " + pos.getY()
+                + " " + pos.getZ() + " " + StringArgumentType.escapeIfRequired(dim) + " " + style;
+    }
+
+    private static int save(CommandSourceStack source, String name, BlockPos pos, String dim, String style,
+                            boolean global, boolean confirmed) throws CommandSyntaxException {
+        if (name.isBlank() || name.indexOf('§') >= 0 || name.chars().anyMatch(Character::isISOControl)) {
+            return failure(source, tr("invalid_name", "Informe um nome válido para o waypoint."));
+        }
+        if (!validDestination(source, dim, pos)) return failure(source, tr("invalid_destination", "Dimensão inválida ou coordenadas fora dos limites do mundo."));
+        if (!Set.of("glow", "fire", "soul", "end", "emerald").contains(style)) {
+            return failure(source, tr("invalid_style", "Estilo inválido §c%s§r. Estilos disponíveis: glow, fire, soul, end, emerald.", style));
+        }
+        var server = ServerWaypointManager.getInstance();
+        var personal = global ? null : WaypointManager.get(source.getPlayerOrException().getUUID());
+        if (!confirmed && GpsConfig.getInstance().confirmOverwrite
+                && (global ? server.getWaypoint(name) : personal.getWaypoint(name)).isPresent()) {
+            String root = global ? "/gps server " : "/gps ";
+            MutableComponent prompt = global
+                    ? tr("server.overwrite_prompt", "O waypoint '%s' já existe. Deseja sobrescrever para todo o servidor? ", name)
+                    : tr("add_overwrite_prompt", "O waypoint pessoal '%s' já existe. Deseja sobrescrever? ", name);
+            prompt.append(button(tr("yes", "§a[Sim]§r"), waypointCommand(root + "add_overwrite", name, pos, dim, style),
+                    tr("add_overwrite_yes_hint", "Clique para sobrescrever '%s'", name)));
+            prompt.append(button(tr("cancel", " §7[Cancelar]§r"), root + "add_overwrite_cancel " + StringArgumentType.escapeIfRequired(name),
+                    tr("add_overwrite_cancel_hint", "Cancelar — manter o waypoint atual")));
+            return success(source, prompt);
+        }
+        if (global) server.add(name, pos, dim, style);
+        else personal.add(name, pos, dim, style);
+        return success(source, global
+                    ? tr("server.saved", "Waypoint do servidor '%s' salvo em %s.", name, pos.toShortString())
+                    : tr("waypoint_saved", "Waypoint §e%s§r salvo em %s.", name, pos.toShortString()));
+    }
+
+    private static int selectWaypoint(CommandSourceStack source, String name, String scope, boolean share)
+            throws CommandSyntaxException {
+        ServerPlayer player = source.getPlayerOrException();
+        Optional<Waypoint> personal = WaypointManager.get(player.getUUID()).getWaypoint(name);
+        Optional<Waypoint> server = ServerWaypointManager.getInstance().getWaypoint(name);
+        if (scope == null && personal.isPresent() && server.isPresent()) {
+            String command = (share ? "/gps share " : "/gps go ") + StringArgumentType.escapeIfRequired(name);
+            MutableComponent prompt = share
+                    ? tr("choose_share", "Há dois waypoints chamados '%s'. Qual deseja compartilhar? ", name)
+                    : tr("choose_go", "Há dois waypoints chamados '%s'. Para qual deseja ir? ", name);
+            prompt.append(button(tr("personal", "§a[Pessoal]§r"), command + " personal", tr("list.personal", "§b=== Seus waypoints ===§r")))
+                    .append(button(tr("server", " §d[Servidor]§r"), command + " server", tr("list.server", "§d=== Waypoints do servidor ===§r")));
+            return success(source, prompt);
+        }
+        if (scope != null && !"personal".equalsIgnoreCase(scope) && !"server".equalsIgnoreCase(scope)) {
+            return failure(source, tr("invalid_scope", "Escopo inválido. Use personal ou server."));
+        }
+        boolean global = scope == null ? personal.isEmpty() : "server".equalsIgnoreCase(scope);
+        Optional<Waypoint> target = global ? server : personal;
+        if (target.isEmpty()) return failure(source, tr("no_waypoint_found", "Nenhum waypoint chamado §e%s§r encontrado.", name));
+        Waypoint wp = target.get();
+        if (!validDestination(source, wp.dimension(), wp.pos())) return failure(source, tr("invalid_destination", "Dimensão inválida ou coordenadas fora dos limites do mundo."));
+        if (share) {
+            MutableComponent message = Component.literal(PREFIX).append(tr("share.broadcast", "%s compartilhou o waypoint '§e%s§r' em %s na dimensão %s. ", player.getScoreboardName(),
+                    name, wp.pos().toShortString(), formatDim(wp.dimension())));
+            // Import through the normal save flow so a recipient's existing waypoint is protected.
+            message.append(button(tr("share.add", "§b[Adicionar]§r"), waypointCommand("/gps import", name, wp.pos(), wp.dimension(), wp.style()),
+                    tr("share.add_hint", "Adicionar '%s' aos seus waypoints pessoais", name)));
+            source.getServer().getPlayerList().broadcastSystemMessage(message, false);
+            return 1;
+        }
+        return navigateTo(source, player, name, global, wp);
+    }
+
+    private static int navigateTo(CommandSourceStack source, ServerPlayer player, String name, boolean serverScope, Waypoint wp) {
+        if (GpsConfig.getInstance().requireCompass && !player.isHolding(Items.COMPASS)) {
+            return failure(source, tr("compass_required", "§cVocê precisa segurar uma bússola para usar o GPS!§r"));
+        }
+        UUID pid = player.getUUID();
+        ServerLevel level = (ServerLevel) player.level();
+        var border = level.getWorldBorder();
+        var plan = DimensionNavigation.plan(GpsConfig.getInstance().enableDimensionAssist,
+                level.dimension().identifier().toString(), wp.dimension(),
+                new DimensionNavigation.Point(wp.pos().getX(), wp.pos().getY(), wp.pos().getZ()), player.blockPosition().getY(),
+                new DimensionNavigation.Limits(level.getMinY(), level.getMaxY(),
+                        border.getMinX(), border.getMaxX(), border.getMinZ(), border.getMaxZ()));
+        ServerGpsManager gps = ServerGpsManager.getInstance();
+        // An invalid projection only rules out the fallback, not a nearby real portal.
+        if (plan.status() == DimensionNavigation.Status.APPROACH || plan.status() == DimensionNavigation.Status.OUT_OF_RANGE) {
+            gps.startCrossing(player, name, serverScope, wp, plan.goal());
+            return 1;
+        }
+        if (!plan.accepted()) {
+            NavigationNotice rejection = switch (plan.status()) {
+                case DISABLED -> NavigationNotice.DISABLED;
+                case UNSUPPORTED -> NavigationNotice.UNSUPPORTED;
+                default -> throw new IllegalStateException("Unexpected navigation plan");
+            };
+            source.sendFailure(notice(rejection, formatDim(wp.dimension())));
+            return 0;
+        }
+
+        BlockPos goal = wp.pos();
+        var ticket = gps.beginRequest(player);
+        success(source, tr("calculating_route", "Calculando rota para §e%s§r...", name));
+
+        boolean flying = player.isFallFlying();
+        Pathfinder.computeAsync(level, player.blockPosition(), goal, flying, result -> {
+            if (!gps.isCurrent(ticket, player)) return;
+            if (result.points().isEmpty()) {
+                gps.clear(pid);
+                failure(source, tr("route_not_found", "Não foi possível encontrar um caminho para §e%s§r. O destino é alcançável?", name));
             } else {
-                addWaypointDirectly(source, name, pos, dim, style);
+                Vec3 target = Vec3.atBottomCenterOf(goal);
+                gps.setRoute(ticket, player, result, name, target, flying, wp.style(), plan.purpose());
+                success(source, result.isFallback() ? fallbackWarning(name, result.points().size())
+                        : tr("route_found", "Rota calculada! Siga a trilha de partículas (%s pontos).", result.points().size()));
             }
-        } catch (Exception e) {}
+        });
+
         return 1;
     }
 
-    private static void addWaypointDirectly(CommandSourceStack source, String name, BlockPos pos, String dim, String style) {
-        try {
-            ServerPlayer player = source.getPlayerOrException();
-            WaypointManager.get(player.getUUID()).add(name, pos, dim, style);
-            source.sendSuccess(() -> Component.literal(PREFIX + "Waypoint '" + name + "' salvo em " + pos.toShortString()), false);
-        } catch (Exception e) {}
-    }
-
-    private static int navigateTo(CommandSourceStack source, String name, String scope) {
-        try {
-            ServerPlayer player = source.getPlayerOrException();
-            UUID pid = player.getUUID();
-            
-            WaypointManager wm = WaypointManager.get(pid);
-            ServerWaypointManager swm = ServerWaypointManager.getInstance();
-            
-            Optional<Waypoint> personalOpt = wm.getWaypoint(name);
-            Optional<Waypoint> serverOpt = swm.getWaypoint(name);
-            
-            Optional<Waypoint> targetOpt = Optional.empty();
-            
-            if (scope == null) {
-                if (personalOpt.isPresent() && serverOpt.isPresent()) {
-                    // Conflict found: both exist
-                    MutableComponent msg = Component.literal(PREFIX + "Existem dois waypoints com o nome '" + name + "'. Qual deseja seguir? ");
-                    
-                    String cmdPersonal = String.format("/gps go \"%s\" personal", name.replace("\"", "\\\""));
-                    String cmdServer = String.format("/gps go \"%s\" server", name.replace("\"", "\\\""));
-                    
-                    msg.append(Component.literal("§a[Pessoal]§r")
-                        .withStyle(s -> s
-                            .withClickEvent(new ClickEvent.RunCommand(cmdPersonal))
-                            .withHoverEvent(new HoverEvent.ShowText(Component.literal("Seguir waypoint pessoal")))));
-                    
-                    msg.append(Component.literal(" §d[Servidor]§r")
-                        .withStyle(s -> s
-                            .withClickEvent(new ClickEvent.RunCommand(cmdServer))
-                            .withHoverEvent(new HoverEvent.ShowText(Component.literal("Seguir waypoint do servidor")))));
-                    
-                    source.sendSuccess(() -> msg, false);
-                    return 1;
-                } else if (personalOpt.isPresent()) {
-                    targetOpt = personalOpt;
-                } else {
-                    targetOpt = serverOpt;
-                }
-            } else if ("personal".equalsIgnoreCase(scope)) {
-                targetOpt = personalOpt;
-            } else if ("server".equalsIgnoreCase(scope)) {
-                targetOpt = serverOpt;
-            }
-            
-            if (targetOpt.isEmpty()) {
-                source.sendFailure(Component.literal(PREFIX + "Waypoint '" + name + "' não encontrado."));
-                return 0;
-            }
-
-            Waypoint wp = targetOpt.get();
-            ServerLevel level = (ServerLevel) player.level();
-            var border = level.getWorldBorder();
-            var plan = DimensionNavigation.plan(GpsConfig.getInstance().enableDimensionAssist,
-                    level.dimension().identifier().toString(), wp.dimension(),
-                    new DimensionNavigation.Point(wp.pos().getX(), wp.pos().getY(), wp.pos().getZ()), player.blockPosition().getY(),
-                    new DimensionNavigation.Limits(level.getMinY(), level.getMaxY(),
-                            border.getMinX(), border.getMaxX(), border.getMinZ(), border.getMaxZ()));
-            ServerGpsManager gps = ServerGpsManager.getInstance();
-            // An invalid projection only rules out the fallback, not a nearby real portal.
-            if (plan.status() == DimensionNavigation.Status.APPROACH || plan.status() == DimensionNavigation.Status.OUT_OF_RANGE) {
-                boolean serverScope = scope == null ? personalOpt.isEmpty() : "server".equalsIgnoreCase(scope);
-                gps.startCrossing(player, name, serverScope, wp, plan.goal());
-                return 1;
-            }
-            if (!plan.accepted()) {
-                NavigationNotice rejection = switch (plan.status()) {
-                    case DISABLED -> NavigationNotice.DISABLED;
-                    case UNSUPPORTED -> NavigationNotice.UNSUPPORTED;
-                    default -> throw new IllegalStateException("Unexpected navigation plan");
-                };
-                source.sendFailure(notice(rejection, formatDim(wp.dimension())));
-                return 0;
-            }
-
-            BlockPos goal = wp.pos();
-            var ticket = gps.beginRequest(player);
-            source.sendSuccess(() -> Component.literal(PREFIX + "Calculando rota..."), false);
-            
-            Pathfinder.computeAsync(level, player.blockPosition(), goal, false, result -> {
-                if (!gps.isCurrent(ticket, player)) return;
-                if (result.points().isEmpty()) {
-                    gps.clear(pid);
-                    source.sendFailure(Component.literal(PREFIX + "Não foi possível encontrar um caminho."));
-                } else {
-                    Vec3 target = result.points().getLast();
-                    gps.setRoute(ticket, player, result.points(), name, target, false, wp.style(), plan.purpose());
-                    source.sendSuccess(() -> Component.literal(PREFIX + "Rota calculada! Siga as partículas."), false);
-                }
-            });
-
-        } catch (Exception e) {}
-        return 1;
-    }
-
-    private static int shareWaypoint(CommandSourceStack source, String name, String scope) {
-        try {
-            ServerPlayer player = source.getPlayerOrException();
-            
-            WaypointManager wm = WaypointManager.get(player.getUUID());
-            ServerWaypointManager swm = ServerWaypointManager.getInstance();
-            
-            Optional<Waypoint> personalOpt = wm.getWaypoint(name);
-            Optional<Waypoint> serverOpt = swm.getWaypoint(name);
-            
-            Optional<Waypoint> targetOpt = Optional.empty();
-            
-            if (scope == null) {
-                if (personalOpt.isPresent() && serverOpt.isPresent()) {
-                    // Conflict found: both exist
-                    MutableComponent msg = Component.literal(PREFIX + "Existem dois waypoints com o nome '" + name + "'. Qual deseja compartilhar? ");
-                    
-                    String cmdPersonal = String.format("/gps share \"%s\" personal", name.replace("\"", "\\\""));
-                    String cmdServer = String.format("/gps share \"%s\" server", name.replace("\"", "\\\""));
-                    
-                    msg.append(Component.literal("§a[Pessoal]§r")
-                        .withStyle(s -> s
-                            .withClickEvent(new ClickEvent.RunCommand(cmdPersonal))
-                            .withHoverEvent(new HoverEvent.ShowText(Component.literal("Compartilhar waypoint pessoal")))));
-                    
-                    msg.append(Component.literal(" §d[Servidor]§r")
-                        .withStyle(s -> s
-                            .withClickEvent(new ClickEvent.RunCommand(cmdServer))
-                            .withHoverEvent(new HoverEvent.ShowText(Component.literal("Compartilhar waypoint do servidor")))));
-                    
-                    source.sendSuccess(() -> msg, false);
-                    return 1;
-                } else if (personalOpt.isPresent()) {
-                    targetOpt = personalOpt;
-                } else {
-                    targetOpt = serverOpt;
-                }
-            } else if ("personal".equalsIgnoreCase(scope)) {
-                targetOpt = personalOpt;
-            } else if ("server".equalsIgnoreCase(scope)) {
-                targetOpt = serverOpt;
-            }
-            
-            if (targetOpt.isEmpty()) {
-                source.sendFailure(Component.literal(PREFIX + "Waypoint '" + name + "' não encontrado."));
-                return 0;
-            }
-            
-            Waypoint wp = targetOpt.get();
-            String playerName = player.getScoreboardName();
-            
-            MutableComponent msg = Component.literal(PREFIX + playerName + " compartilhou o Waypoint '§e" + name + "§r' em " + 
-                                                   wp.pos().toShortString() + " na dimensão " + formatDim(wp.dimension()) + " ");
-            
-            // Build the command that other players will click to add this waypoint.
-            // name and dim use StringArgument.string(), so they need to be quoted.
-            // style uses StringArgument.word(), so no quotes needed.
-            String cmd = String.format("/gps add_overwrite \"%s\" %d %d %d \"%s\" %s",
-                    name.replace("\"", "\\\""), // escape any quotes in the name
-                    wp.pos().getX(), wp.pos().getY(), wp.pos().getZ(),
-                    wp.dimension(), wp.style());
-                    
-            msg.append(Component.literal("§b[Adicionar]§r")
-                .withStyle(s -> s
-                    .withClickEvent(new ClickEvent.RunCommand(cmd))
-                    .withHoverEvent(new HoverEvent.ShowText(Component.literal("Clique para adicionar este waypoint ao seu GPS")))));
-                    
-            source.getServer().getPlayerList().broadcastSystemMessage(msg, false);
-        } catch (Exception e) {}
-        return 1;
-    }
-
-    private static int followPlayer(CommandSourceStack source, String targetName) {
-        try {
-            // Check if player tracking is enabled
+    private static int followPlayer(CommandSourceStack source, String targetName) throws CommandSyntaxException {
+        ServerPlayer sender = source.getPlayerOrException();
+        if (!GpsConfig.getInstance().enablePlayerTracking) return failure(source, tr("follow.disabled", "Rastreamento de jogadores desabilitado neste servidor."));
+        if (GpsConfig.getInstance().requireCompass && !sender.isHolding(Items.COMPASS)) {
+            return failure(source, tr("compass_required", "§cVocê precisa segurar uma bússola para usar o GPS!§r"));
+        }
+        ServerPlayer target = source.getServer().getPlayerList().getPlayerByName(targetName);
+        if (target == null) return failure(source, tr("follow.not_found", "Jogador §e%s§r não encontrado ou offline.", targetName));
+        if (target.equals(sender)) return failure(source, tr("follow.self_track", "Você não pode rastrear a si mesmo."));
+        if (!target.level().dimension().equals(sender.level().dimension())) {
+            return failure(source, tr("follow.dimension_mismatch", "Jogador está em uma dimensão diferente."));
+        }
+        ServerGpsManager gps = ServerGpsManager.getInstance();
+        var ticket = gps.beginRequest(sender);
+        success(source, tr("calculating_route", "Calculando rota para §e%s§r...", targetName));
+        Pathfinder.computeAsync((ServerLevel) sender.level(), sender.blockPosition(), target.blockPosition(),
+                sender.isFallFlying(), result -> {
+            if (!gps.isCurrent(ticket, sender)) return;
             if (!GpsConfig.getInstance().enablePlayerTracking) {
-                source.sendFailure(Component.literal(PREFIX + "Rastreamento de jogadores desabilitado."));
-                return 0;
-            }
-
-            ServerPlayer sender = source.getPlayerOrException();
-
-            // Find target player
-            ServerPlayer target = source.getServer().getPlayerList().getPlayerByName(targetName);
-            if (target == null) {
-                source.sendFailure(Component.literal(PREFIX + "Jogador '" + targetName + "' não encontrado ou offline."));
-                return 0;
-            }
-
-            // Cannot track yourself
-            if (target.equals(sender)) {
-                source.sendFailure(Component.literal(PREFIX + "Você não pode rastrear a si mesmo."));
-                return 0;
-            }
-
-            // Check dimension match
-            if (!target.level().dimension().equals(sender.level().dimension())) {
-                source.sendFailure(Component.literal(PREFIX + "Jogador está em uma dimensão diferente."));
-                return 0;
-            }
-
-            // Calculate path asynchronously
-            ServerGpsManager gps = ServerGpsManager.getInstance();
-            var ticket = gps.beginRequest(sender);
-            source.sendSuccess(() -> Component.literal(PREFIX + "Calculando rota até " + targetName + "..."), false);
-
-            Pathfinder.computeAsync(
-                (ServerLevel) sender.level(),
-                sender.blockPosition(),
-                target.blockPosition(),
-                false,
-                result -> {
-                    if (!gps.isCurrent(ticket, sender)) return;
-                    if (source.getServer().getPlayerList().getPlayer(target.getUUID()) != target
-                            || !target.level().dimension().equals(sender.level().dimension())) {
-                        gps.clear(sender.getUUID());
-                        return;
-                    }
-                    if (result.points().isEmpty()) {
-                        gps.clear(sender.getUUID());
-                        source.sendFailure(Component.literal(PREFIX + "Não foi possível encontrar um caminho."));
-                    } else {
-                        gps.setTrackingRoute(
-                            ticket, sender,
-                            result.points(),
-                            targetName,
-                            result.points().get(result.points().size() - 1),
-                            "glow",
-                            target.getUUID()
-                        );
-                        source.sendSuccess(() -> Component.literal(PREFIX + "Rota para '" + targetName + "' calculada! Atualizando a cada 5s."), false);
-                    }
-                }
-            );
-        } catch (Exception e) {}
-        return 1;
-    }
-
-    private static int addServerWaypoint(CommandSourceStack source, String name, BlockPos pos, String dim, String style) {
-        try {
-            ServerWaypointManager swm = ServerWaypointManager.getInstance();
-            if (GpsConfig.getInstance().confirmOverwrite && swm.getWaypoint(name).isPresent()) {
-                MutableComponent msg = Component.literal(PREFIX + "Waypoint do servidor '" + name + "' já existe. Deseja sobrescrever? ");
-                
-                String cmdOk = String.format("/gps server add_overwrite \"%s\" %d %d %d \"%s\" %s",
-                        name.replace("\"", "\\\""), pos.getX(), pos.getY(), pos.getZ(), dim, style);
-                String cmdCancel = String.format("/gps server add_overwrite_cancel \"%s\"",
-                        name.replace("\"", "\\\""));
-                
-                msg.append(Component.literal("§a[Sim]§r")
-                    .withStyle(s -> s
-                        .withClickEvent(new ClickEvent.RunCommand(cmdOk))
-                        .withHoverEvent(new HoverEvent.ShowText(Component.literal("Sobrescrever waypoint do servidor existente")))));
-                
-                msg.append(Component.literal(" §c[Cancelar]§r")
-                    .withStyle(s -> s
-                        .withClickEvent(new ClickEvent.RunCommand(cmdCancel))
-                        .withHoverEvent(new HoverEvent.ShowText(Component.literal("Cancelar sobrescrita")))));
-                
-                source.sendSuccess(() -> msg, false);
+                gps.clear(sender.getUUID());
+                failure(source, tr("follow.disabled", "Rastreamento de jogadores desabilitado neste servidor."));
+            } else if (source.getServer().getPlayerList().getPlayer(target.getUUID()) != target) {
+                gps.clear(sender.getUUID());
+                failure(source, tr("follow.player_offline", "Jogador §e%s§r ficou offline. Rota cancelada.", targetName));
+            } else if (!target.level().dimension().equals(sender.level().dimension())) {
+                gps.clear(sender.getUUID());
+                failure(source, tr("follow.dimension_changed", "Jogador §e%s§r mudou de dimensão. Rota cancelada.", targetName));
+            } else if (result.isEmpty()) {
+                gps.clear(sender.getUUID());
+                failure(source, tr("route_not_found", "Não foi possível encontrar um caminho para §e%s§r. O destino é alcançável?", targetName));
             } else {
-                addServerWaypointDirectly(source, name, pos, dim, style);
+                gps.setTrackingRoute(ticket, sender, result.points(), targetName, target.position(), "glow", target.getUUID());
+                success(source, tr("follow.started", "Rota para §e%s§r iniciada! Atualizando a cada 5s.", targetName));
+                gps.warnIfFallback(sender, result, targetName);
             }
-        } catch (Exception e) {}
+        });
         return 1;
     }
 
-    private static void addServerWaypointDirectly(CommandSourceStack source, String name, BlockPos pos, String dim, String style) {
-        try {
-            ServerWaypointManager.getInstance().add(name, pos, dim, style);
-            source.sendSuccess(() -> Component.literal(PREFIX + "Waypoint do servidor '" + name + "' salvo em " + pos.toShortString()), false);
-        } catch (Exception e) {}
+    private static Component fallbackWarning(String name, int points) {
+        return tr("route_blocked_fallback", "Rota calculada com trecho em linha reta até '%s' (%s pontos). "
+                + "§eEsse trecho pode atravessar obstáculos ou áreas perigosas.§r", name, points);
     }
 
     private static boolean isOp(CommandSourceStack source) {
-        return source.permissions().hasPermission(net.minecraft.server.permissions.Permissions.COMMANDS_GAMEMASTER);
+        return CommandPermissionLevels.LEVEL_GAMEMASTERS.check(source.permissions());
     }
 
     private static String formatDim(String dim) {

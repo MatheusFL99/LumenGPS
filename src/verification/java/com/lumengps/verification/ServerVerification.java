@@ -4,6 +4,8 @@ import com.lumengps.ServerGpsManager;
 import com.lumengps.data.GpsConfig;
 import com.lumengps.data.ServerWaypointManager;
 import com.lumengps.data.WaypointManager;
+import com.lumengps.navigation.DimensionNavigation.Purpose;
+import com.lumengps.pathfinding.PathResult;
 import com.mojang.authlib.GameProfile;
 import net.fabricmc.api.ModInitializer;
 import net.fabricmc.fabric.api.event.lifecycle.v1.ServerLifecycleEvents;
@@ -18,6 +20,11 @@ import net.minecraft.network.chat.Component;
 import net.minecraft.network.protocol.Packet;
 import net.minecraft.network.protocol.PacketFlow;
 import net.minecraft.network.protocol.game.ClientboundLevelParticlesPacket;
+import net.minecraft.network.protocol.game.ClientboundSetActionBarTextPacket;
+import net.minecraft.world.InteractionHand;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.Items;
+import net.minecraft.world.level.block.Blocks;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ClientInformation;
 import net.minecraft.server.level.ServerPlayer;
@@ -25,6 +32,7 @@ import net.minecraft.server.network.CommonListenerCookie;
 import net.minecraft.server.network.ServerGamePacketListenerImpl;
 import net.minecraft.server.permissions.PermissionSet;
 import net.minecraft.world.level.Level;
+import net.minecraft.world.phys.Vec3;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -47,6 +55,7 @@ public final class ServerVerification implements ModInitializer {
     private final List<String> passed = new ArrayList<>();
     private final Capture output = new Capture();
     private final List<Packet<?>> packets = new ArrayList<>();
+    private final List<Component> received = new ArrayList<>();
     private ServerPlayer player;
     private ServerPlayer target;
     private CommandSourceStack source;
@@ -80,6 +89,8 @@ public final class ServerVerification implements ModInitializer {
     }
 
     private void start(MinecraftServer server) throws Exception {
+        com.lumengps.pathfinding.TerrainVerification.verify();
+        check(true, "terrain courses passed");
         player = player(server, PLAYER, "LumenProbe", 0.5);
         target = player(server, TARGET, "LumenTarget", 24.5);
         source = player.createCommandSourceStack().withSource(output).withPermission(PermissionSet.NO_PERMISSIONS);
@@ -97,17 +108,63 @@ public final class ServerVerification implements ModInitializer {
         verifyAuthorization(server);
         command(server, "gps help");
         check(output.contains("/gps follow"), "help registered and replies");
+        check(!output.contains("/gps config set") && !output.contains("/gps server add"), "non-OP help hides admin actions");
+        opCommand(server, "gps help");
+        check(output.contains("/gps config set") && output.contains("/gps server add"), "OP help documents admin actions");
+        command(server, "gps add \" \"");
+        check(output.hasKey("invalid_name") && personal.getWaypoint(" ").isEmpty(), "blank names rejected");
+        command(server, "gps addcord outside 1 999 1");
+        check(output.hasKey("invalid_destination") && personal.getWaypoint("outside").isEmpty(), "invalid coordinates rejected");
+        command(server, "gps go legacy unknown");
+        check(output.hasKey("invalid_scope"), "invalid scope rejected");
+        command(server, "gps remove unknown");
+        check(menuCommands().isEmpty() && output.hasKey("no_waypoint_found"), "missing waypoint has no delete button");
+        opCommand(server, "gps config set requireCompass true");
+        for (String action : List.of("go legacy", "legacy", "follow LumenTarget")) {
+            command(server, "gps " + action);
+            check(output.hasKey("compass_required"), "compass required for " + action);
+        }
+        for (var hand : InteractionHand.values()) {
+            player.setItemInHand(hand, new ItemStack(Items.COMPASS));
+            command(server, "gps legacy");
+            check(output.hasKey("calculating_route"), "compass accepted in " + hand);
+            command(server, "gps clear");
+            player.setItemInHand(hand, ItemStack.EMPTY);
+        }
+        opCommand(server, "gps config set requireCompass false");
+        personal.add("legacyserver", BlockPos.ZERO, "minecraft:overworld", "end");
+        command(server, "gps legacyserver");
+        check(menuCommands().containsAll(List.of("/gps go legacyserver personal", "/gps go legacyserver server")), "shortcut resolves scopes explicitly");
+        command(server, "gps share legacyserver");
+        check(menuCommands().containsAll(List.of("/gps share legacyserver personal", "/gps share legacyserver server")), "share resolves scopes explicitly");
+        received.clear();
+        command(server, "gps share legacyserver server");
+        String add = received.stream().flatMap(ServerVerification::components)
+                .map(c -> c.getStyle().getClickEvent()).filter(ClickEvent.RunCommand.class::isInstance)
+                .map(ClickEvent.RunCommand.class::cast).map(ClickEvent.RunCommand::command)
+                .filter(c -> c.startsWith("/gps import ")).findFirst().orElseThrow();
+        var recipient = WaypointManager.get(TARGET);
+        recipient.add("legacyserver", BlockPos.ZERO, "minecraft:overworld", "soul");
+        var recipientSource = target.createCommandSourceStack().withSource(output).withPermission(PermissionSet.NO_PERMISSIONS);
+        output.messages.clear();
+        execute(server, add.substring(1), recipientSource);
+        check(output.hasKey("add_overwrite_prompt") && recipient.getWaypoint("legacyserver").orElseThrow().style().equals("soul"),
+                "shared Add button protects existing waypoint");
+        execute(server, menuCommands().stream().filter(c -> c.startsWith("/gps add_overwrite ")).findFirst().orElseThrow().substring(1), recipientSource);
+        check(recipient.getWaypoint("legacyserver").equals(global.getWaypoint("legacyserver"))
+                && personal.getWaypoint("legacyserver").orElseThrow().style().equals("end"), "confirmed import preserves coordinates, dimension, style and sender data");
+        personal.remove("legacyserver");
         command(server, "gps add probe");
         check(personal.getWaypoint("probe").orElseThrow().pos().equals(player.blockPosition()), "add current position");
         command(server, "gps addcord \"probe quoted\" 16 -60 0");
         check(personal.getWaypoint("PROBE QUOTED").orElseThrow().pos().equals(new BlockPos(16, -60, 0)), "quoted addcord and case-insensitive lookup");
         command(server, "gps addcord probe 30 -60 0");
-        check(personal.getWaypoint("probe").orElseThrow().pos().equals(player.blockPosition()) && output.contains("sobrescrever"), "overwrite prompts without replacing");
+        check(personal.getWaypoint("probe").orElseThrow().pos().equals(player.blockPosition()) && output.hasKey("add_overwrite_prompt"), "overwrite prompts without replacing");
         command(server, "gps list");
         check(output.contains("probe quoted") && output.contains("legacyserver"), "list personal and global");
         command(server, "gps remove probe");
-        check(personal.getWaypoint("probe").isPresent() && output.contains("Apagar"), "remove waits for confirmation");
-        String confirmation = output.messages.stream().flatMap(c -> c.getSiblings().stream())
+        check(personal.getWaypoint("probe").isPresent() && output.hasKey("remove_confirm_prompt"), "remove waits for confirmation");
+        String confirmation = output.messages.stream().flatMap(ServerVerification::components)
                 .map(c -> c.getStyle().getClickEvent()).filter(ClickEvent.RunCommand.class::isInstance)
                 .map(ClickEvent.RunCommand.class::cast).map(ClickEvent.RunCommand::command)
                 .filter(c -> c.startsWith("/gps remove_confirm")).findFirst().orElseThrow();
@@ -122,19 +179,34 @@ public final class ServerVerification implements ModInitializer {
         opCommand(server, "gps server remove_confirm globalprobe");
         check(global.getWaypoint("globalprobe").isEmpty(), "global confirmed removal");
         command(server, "gps follow LumenProbe");
-        check(output.contains("si mesmo"), "follow rejects self");
+        check(output.hasKey("follow.self_track"), "follow rejects self");
         command(server, "gps follow MissingPlayer");
-        check(output.contains("offline"), "follow rejects offline target");
+        check(output.hasKey("follow.not_found"), "follow rejects offline target");
         opCommand(server, "gps config set enablePlayerTracking false");
         command(server, "gps follow LumenTarget");
-        check(output.contains("desabilitado") && !ServerGpsManager.getInstance().isActive(PLAYER), "disabled tracking blocks follow");
+        check(output.hasKey("follow.disabled") && !ServerGpsManager.getInstance().isActive(PLAYER), "disabled tracking blocks follow");
         opCommand(server, "gps config set enablePlayerTracking true");
         GpsConfig.load();
         check(GpsConfig.getInstance().enablePlayerTracking && !GpsConfig.getInstance().showHud, "config save/reload preserves other options");
         personal.add("otherdimension", BlockPos.ZERO, "minecraft:the_nether", "glow");
         command(server, "gps go otherdimension");
-        check(output.contains("dimensão diferente") && !ServerGpsManager.getInstance().isActive(PLAYER), "cross-dimension navigation rejected");
-        command(server, "gps go \"probe quoted\"");
+        check(output.hasKey("dimension_assist.disabled") && !ServerGpsManager.getInstance().isActive(PLAYER), "cross-dimension navigation rejected");
+        // Synthetic connections do not create player chunk tickets.
+        for (int x = 0; x <= 2; x++) server.overworld().setChunkForced(x, 0, true);
+        for (int y = -60; y <= -59; y++) {
+            server.overworld().setBlock(new BlockPos(6, y, 0), Blocks.STONE.defaultBlockState(), 2);
+        }
+        check(server.overworld().getBlockState(new BlockPos(6, -60, 0)).is(Blocks.STONE), "wall fixture installed");
+        packets.clear();
+        // An exhausted walking leg is not an arrival. Observe the next leg through
+        // outgoing particles and the HUD without inspecting the stored path.
+        var gps = ServerGpsManager.getInstance();
+        GpsConfig.getInstance().showHud = true;
+        player.setOnGround(true);
+        gps.setRoute(gps.beginRequest(player), player,
+                new PathResult(List.of(player.position().add(0, 1, 0)), false, true),
+                "continuation", new Vec3(16.5, -60, 0.5), false, "glow", Purpose.WAYPOINT);
+        stage = -1;
         running = true;
         deadline = System.currentTimeMillis() + 30_000;
     }
@@ -143,11 +215,76 @@ public final class ServerVerification implements ModInitializer {
         if (System.currentTimeMillis() > deadline) throw new AssertionError("Async route timed out at stage " + stage);
         var gps = ServerGpsManager.getInstance();
         if (!gps.isActive(PLAYER)) return;
-        if (stage == 0) {
-            check(output.contains("Rota calculada"), "go completes real asynchronous pathfinding");
+        if (stage == -1) {
+            player.setOnGround(true);
+            boolean resumed = packets.stream().filter(ClientboundLevelParticlesPacket.class::isInstance)
+                    .map(ClientboundLevelParticlesPacket.class::cast).anyMatch(p -> p.x() > 10 && p.y() == -59);
+            if (!resumed) return;
+            check(packets.stream().filter(ClientboundSetActionBarTextPacket.class::isInstance)
+                    .map(ClientboundSetActionBarTextPacket.class::cast).map(p -> p.text().getString())
+                    .anyMatch(s -> s.startsWith("§e16 m") && s.endsWith("continuation")),
+                    "exhausted walking leg renews ground particles with original destination on HUD");
+            GpsConfig.getInstance().showHud = false;
+            packets.clear();
+            command(server, "gps go \"probe quoted\"");
+            stage = 0;
+            deadline = System.currentTimeMillis() + 30_000;
+        } else if (stage == 0) {
+            check(output.hasKey("route_found"), "go completes real asynchronous pathfinding");
+            check(!output.hasKey("route_blocked_fallback") && trackingRoute().route().stream().anyMatch(p -> p.x == 6.5 && p.z != 0.5),
+                    "route detours around newly built wall in loaded chunk");
+            check(trackingRoute().targetPos().y == -60 && trackingRoute().targetPos().x == 16.5, "arrival uses waypoint, not last particle");
             gps.onServerTick(server);
             gps.onServerTick(server);
             check(packets.stream().anyMatch(ClientboundLevelParticlesPacket.class::isInstance), "server emits route particle packets");
+            check(packets.stream().noneMatch(ClientboundSetActionBarTextPacket.class::isInstance), "disabled HUD stays hidden");
+            GpsConfig.getInstance().showHud = true;
+            gps.onServerTick(server);
+            check(packets.stream().filter(ClientboundSetActionBarTextPacket.class::isInstance)
+                    .map(ClientboundSetActionBarTextPacket.class::cast).map(packet -> packet.text().getString())
+                    .anyMatch(text -> text.startsWith("§e16 m") && text.endsWith("probe quoted")),
+                    "action bar puts distance before the trail and shows the waypoint name");
+            var points = trackingRoute().route();
+            int beforeSkip = points.size();
+            player.setPos(0.5, -58, 0.5);
+            packets.clear();
+            gps.onServerTick(server);
+            gps.onServerTick(server);
+            var particles = packets.stream().filter(ClientboundLevelParticlesPacket.class::isInstance)
+                    .map(ClientboundLevelParticlesPacket.class::cast).toList();
+            check(!particles.isEmpty() && particles.stream().allMatch(p ->
+                    player.position().distanceToSqr(p.x(), p.y(), p.z()) >= 16.0),
+                    "distant waypoint on another level keeps particles away from HUD");
+            var nearGlow = particles.stream().map(p -> new Vec3(p.x(), p.y(), p.z()))
+                    .filter(p -> player.position().distanceToSqr(p) < 100).toList();
+            check(nearGlow.size() >= 2 && java.util.stream.IntStream.range(1, nearGlow.size())
+                            .allMatch(i -> nearGlow.get(i - 1).distanceToSqr(nearGlow.get(i)) >= 2.25),
+                    "nearby glow trail remains visible with reduced density");
+            player.setPos(8.5, -57, 0.5);
+            gps.onServerTick(server);
+            check(points.size() == beforeSkip, "parallel floor does not consume the trail below");
+            player.setPos(8.5, -60, 0.5);
+            gps.onServerTick(server);
+            check(!points.isEmpty() && points.size() < beforeSkip && points.getFirst().x > 8.5,
+                    "walking past a missed point resumes trimming the trail");
+            points.clear();
+            points.add(player.position().add(2.5, 2, 0));
+            for (int yaw : List.of(0, -90, -180)) {
+                player.setYRot(yaw);
+                packets.clear();
+                gps.onServerTick(server);
+                gps.onServerTick(server);
+                String hint = yaw == 0 ? "←" : yaw == -90 ? "↑" : "→";
+                check(packets.stream().filter(ClientboundSetActionBarTextPacket.class::isInstance)
+                                .map(ClientboundSetActionBarTextPacket.class::cast)
+                                .anyMatch(p -> p.text().getString().contains("§6" + hint)),
+                        "HUD points to nearby step relative to yaw " + yaw);
+                check(packets.stream().anyMatch(ClientboundLevelParticlesPacket.class::isInstance),
+                        "uphill step visible inside HUD clearance at yaw " + yaw);
+            }
+            player.setYRot(0);
+            player.setPos(0.5, -60, 0.5);
+            GpsConfig.getInstance().showHud = false;
             command(server, "gps clear");
             check(!gps.isActive(PLAYER), "clear removes active route");
             command(server, "gps server list");
@@ -156,13 +293,27 @@ public final class ServerVerification implements ModInitializer {
             stage = 1;
             deadline = System.currentTimeMillis() + 30_000;
         } else if (stage == 1) {
-            check(output.contains("Rota calculada"), "non-OP can navigate global waypoints");
-            command(server, "gps clear");
+            check(output.hasKey("route_found"), "non-OP can navigate global waypoints");
+            GpsConfig.getInstance().showHud = true;
+            for (int offset : List.of(-5, 5)) {
+                player.setPos(8.5, -60 + offset, 8.5);
+                packets.clear();
+                gps.onServerTick(server);
+                check(gps.isActive(PLAYER) && packets.stream().filter(ClientboundSetActionBarTextPacket.class::isInstance)
+                        .map(ClientboundSetActionBarTextPacket.class::cast)
+                        .anyMatch(p -> p.text().getString().contains(offset < 0 ? "↑5 m" : "↓5 m")),
+                        "separate floors keep route active and show vertical distance " + offset);
+            }
+            GpsConfig.getInstance().showHud = false;
+            player.setPos(8.5, -60, 8.5);
+            gps.onServerTick(server);
+            check(!gps.isActive(PLAYER), "arrival ends global route");
+            player.setPos(0.5, -60, 0.5);
             command(server, "gps follow LumenTarget");
             stage = 2;
             deadline = System.currentTimeMillis() + 30_000;
         } else if (stage == 2) {
-            check(output.contains("Atualizando a cada 5s"), "follow computes tracking route");
+            check(output.hasKey("follow.started"), "follow computes tracking route");
             trackingRecalculationTime = trackingRoute().lastRecalcTime();
             target.setPos(40.5, -60, 0.5);
             stage = 3;
@@ -179,6 +330,13 @@ public final class ServerVerification implements ModInitializer {
             command(server, "gps follow LumenTarget");
             stage = 4;
             deadline = System.currentTimeMillis() + 30_000;
+        } else if (stage == 4) {
+            opCommand(server, "gps config set enablePlayerTracking false");
+            gps.onServerTick(server);
+            check(!gps.isActive(PLAYER), "disabling tracking stops active follow");
+            opCommand(server, "gps config set enablePlayerTracking true");
+            command(server, "gps follow LumenTarget");
+            stage = 5;
         } else {
             server.getPlayerList().getPlayers().remove(target);
             server.getPlayerList().getPlayersByUUID().remove(TARGET);
@@ -201,7 +359,7 @@ public final class ServerVerification implements ModInitializer {
             verifyDeniedConfig(server, "gps config set " + key + " " + !configState().get(key), "direct " + key);
         }
         command(server, "gps follow LumenTarget");
-        check(output.contains("desabilitado") && !ServerGpsManager.getInstance().isActive(PLAYER),
+        check(output.hasKey("follow.disabled") && !ServerGpsManager.getInstance().isActive(PLAYER),
                 "non-OP cannot reactivate administrator-disabled tracking");
 
         opCommand(server, "gps config");
@@ -210,7 +368,7 @@ public final class ServerVerification implements ModInitializer {
                 .anyMatch(c -> c.startsWith("/gps config set " + key + " "))), "OP menu exposes all ten toggles");
         for (String toggle : toggles) verifyDeniedConfig(server, toggle.substring(1), "OP menu command " + toggle);
         command(server, "gps config");
-        check(output.contains("Configurações") && !output.contains("[Alternar]") && menuCommands().isEmpty(),
+        check(output.hasKey("config.header") && !output.hasKey("config.toggle") && menuCommands().isEmpty(),
                 "non-OP config menu is readable without mutation controls");
         check(output.messages.stream().map(Component::getString).mapToLong(s -> s.lines().filter(l -> l.contains("§7- ")).count()).sum()
                 == CONFIG_KEYS.size(), "non-OP config menu shows all ten current values");
@@ -302,7 +460,11 @@ public final class ServerVerification implements ModInitializer {
 
     private ServerPlayer player(MinecraftServer server, UUID id, String name, double x) {
         var profile = new GameProfile(id, name);
-        var player = new ServerPlayer(server, server.overworld(), profile, ClientInformation.createDefault());
+        var player = new ServerPlayer(server, server.overworld(), profile, ClientInformation.createDefault()) {
+            @Override public void sendSystemMessage(Component message, boolean overlay) {
+                if (getUUID().equals(TARGET) && !overlay) received.add(message);
+            }
+        };
         player.setPos(x, -60, 0.5);
         player.connection = new ServerGamePacketListenerImpl(server, new Connection(PacketFlow.SERVERBOUND), player,
                 CommonListenerCookie.createInitial(profile, false)) {
@@ -331,7 +493,7 @@ public final class ServerVerification implements ModInitializer {
     }
 
     private void check(boolean condition, String name) {
-        if (!condition) throw new AssertionError(name);
+        if (!condition) throw new AssertionError(name + " output=" + output.messages);
         passed.add(name);
         System.out.println("LUMENGPS_VERIFY PASS " + name);
     }
@@ -361,6 +523,11 @@ public final class ServerVerification implements ModInitializer {
         public boolean acceptsSuccess() { return true; }
         public boolean acceptsFailure() { return true; }
         public boolean shouldInformAdmins() { return false; }
+        private boolean hasKey(String suffix) {
+            return messages.stream().flatMap(ServerVerification::components)
+                    .anyMatch(c -> c.getContents() instanceof net.minecraft.network.chat.contents.TranslatableContents text
+                            && text.getKey().equals("lumengps.command." + suffix));
+        }
         private boolean contains(String text) { return messages.stream().anyMatch(c -> c.getString().contains(text)); }
     }
 }

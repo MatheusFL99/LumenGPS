@@ -1,8 +1,11 @@
 package com.lumengps.pathfinding;
 
 import com.lumengps.LumenGPS;
+import com.lumengps.data.GpsConfig;
 import com.lumengps.util.BlockUtil;
+import com.lumengps.util.OfflineChunkBlockGetter;
 import net.minecraft.core.BlockPos;
+import net.minecraft.tags.BlockTags;
 import net.minecraft.world.level.BlockGetter;
 import net.minecraft.world.phys.Vec3;
 
@@ -15,9 +18,8 @@ import java.util.function.Consumer;
  * <h3>Improvements over v1</h3>
  * <ul>
  *   <li>{@value #MAX_NODES} node cap (10× larger) + {@value #MAX_TIME_MS} ms wall-clock guard.</li>
- *   <li>Neighbours include up to +2 Y step-up and −3 Y step-down, handling hills and ledges.</li>
- *   <li>Crow-fly fallback: if A* fails, returns a straight elevated line so the player
- *       always gets some directional guidance.</li>
+ *   <li>Walking steps rise by one block or descend up to three blocks.</li>
+ *   <li>Long walking routes advance in terrain-checked legs as players explore.</li>
  * </ul>
  */
 public final class Pathfinder {
@@ -38,12 +40,17 @@ public final class Pathfinder {
 
     /** Spacing between interpolated waypoints (in blocks). */
     private static final double POINT_SPACING = 0.5;
+    private static final int WALKING_LEG = 64;
+    private static final int WALKING_LEG_NODES = 8_192;
 
     /**
      * Elevation added above the higher endpoint when generating a crow-fly
      * fallback trail (blocks). High enough to clear most terrain.
      */
     private static final double CROW_FLY_ELEVATION = 8.0;
+
+    // Limit the memory and per-tick particle scan even at world-border distances.
+    private static final int MAX_FALLBACK_STEPS = 16_384;
 
     private Pathfinder() {}
 
@@ -66,24 +73,35 @@ public final class Pathfinder {
                                     boolean isElytraMode,
                                     Consumer<PathResult> callback) {
 
-        Thread.ofVirtual()
-                .name("lumengps-pathfinder")
-                .start(() -> {
-                    // Wrap the ServerLevel in an OfflineChunkBlockGetter so the A* can
-                    // read block states from chunks that are not currently loaded in
-                    // memory, by falling back to the region files on disk.
-                    com.lumengps.util.OfflineChunkBlockGetter blockGetter =
-                            new com.lumengps.util.OfflineChunkBlockGetter(world);
-                    PathResult result = runAStar(blockGetter, start, goal, isElytraMode);
-                    world.getServer().execute(() -> callback.accept(result));
-                });
+        var server = world.getServer();
+        GpsConfig config = GpsConfig.getInstance();
+        boolean intelligent = config.intelligentMode;
+        boolean water = config.allowWater;
+        boolean lava = config.allowLava;
+        Thread.ofVirtual().name("lumengps-pathfinder").start(() -> {
+            PathResult result;
+            try {
+                result = runAStar(new OfflineChunkBlockGetter(world), start, goal, isElytraMode,
+                        intelligent, water, lava);
+            } catch (RuntimeException e) {
+                LumenGPS.LOGGER.warn("Could not compute route from {} to {}", start, goal, e);
+                result = intelligent && !isElytraMode && needsWalkingLeg(start, goal)
+                        ? new PathResult(List.of(), false) : crowFlyFallback(start, goal);
+            }
+            PathResult completed = result;
+            server.execute(() -> callback.accept(completed));
+        });
     }
 
     // -----------------------------------------------------------------------
     // Core A* implementation
     // -----------------------------------------------------------------------
 
-    private static PathResult runAStar(BlockGetter world, BlockPos start, BlockPos goal, boolean isElytraMode) {
+    static PathResult runAStar(BlockGetter world, BlockPos start, BlockPos goal, boolean isElytraMode,
+                               boolean intelligentMode, boolean allowWater, boolean allowLava) {
+        boolean walking = intelligentMode && !isElytraMode;
+        boolean segmented = walking && needsWalkingLeg(start, goal);
+        int nodeLimit = segmented ? WALKING_LEG_NODES : MAX_NODES;
         long deadline = System.currentTimeMillis() + MAX_TIME_MS;
 
         PriorityQueue<PathNode> open   = new PriorityQueue<>();
@@ -98,7 +116,7 @@ public final class Pathfinder {
         PathNode closestNode = open.peek();
         double minH = closestNode.h;
 
-        while (!open.isEmpty() && explored < MAX_NODES) {
+        while (!open.isEmpty() && explored < nodeLimit) {
 
             if ((explored & 0xFF) == 0 && System.currentTimeMillis() > deadline) {
                 break;
@@ -109,43 +127,53 @@ public final class Pathfinder {
             closed.add(current.pos);
             explored++;
 
-            if (current.h < minH) {
-                minH = current.h;
+            double remaining = heuristic(current.pos, goal);
+            if (remaining < minH) {
+                minH = remaining;
                 closestNode = current;
             }
 
-            if (current.h <= (isElytraMode ? 5.0 : 3.0)) {
+            if (remaining <= (isElytraMode ? 5.0 : 1.0)) {
                 List<Vec3> route = interpolate(reconstructPath(current));
                 return new PathResult(route, false);
             }
 
-            for (BlockPos nb : getNeighbours(current.pos)) {
+            // Keep the real goal as the heuristic. A projected intermediate goal
+            // could fall inside a wall, over a ravine or at the wrong elevation.
+            if (segmented && remaining < heuristic(start, goal)
+                    && horizontalDistanceSquared(start, current.pos) >= WALKING_LEG * WALKING_LEG) {
+                return new PathResult(interpolate(reconstructPath(current)), false, true);
+            }
+
+            for (BlockPos nb : getNeighbours(current.pos, walking)) {
                 if (closed.contains(nb)) continue;
-
-                int newFall = 0;
-                if (!isElytraMode) {
-                    boolean nbWaterFloor = BlockUtil.isWater(world, nb.below());
-                    boolean nbLavaFloor = world.getBlockState(nb.below()).getFluidState().is(net.minecraft.world.level.material.Fluids.LAVA);
-                    boolean nbFluidSupport = (com.lumengps.data.GpsConfig.getInstance().allowWater && nbWaterFloor) || (com.lumengps.data.GpsConfig.getInstance().allowLava && nbLavaFloor);
-                    boolean nbHasFloor = BlockUtil.hasSolidFloor(world, nb.below()) || nbFluidSupport;
-                    
-                    if (!nbHasFloor && !BlockUtil.isClimbable(world, nb)) {
-                        if (nb.getY() <= current.pos.getY()) {
-                            newFall = current.fallDistance + 1;
-                        }
-                    }
+                double newG = current.g + distance(current.pos, nb);
+                if (walking) {
+                    int rise = nb.getY() - current.pos.getY();
+                    // A weighted heuristic strongly favors a shortcut down a ledge.
+                    // Prefer nearby gradual steps, but retain a safe drop as a last resort.
+                    if (rise < -1) newG += (-rise - 1) * 3 * HEURISTIC_WEIGHT;
+                    if (rise > 0) newG += 2.0;
+                }
+                if (newG >= bestG.getOrDefault(nb, Double.MAX_VALUE)) continue;
+                if (!canMove(world, current.pos, nb, walking, allowWater, allowLava)) continue;
+                // A turn at the rim of a hole leaves little braking room on ice.
+                if (walking && !allowWater && exposedIce(world, nb.below())) {
+                    newG += 2 * HEURISTIC_WEIGHT;
+                    if (newG >= bestG.getOrDefault(nb, Double.MAX_VALUE)) continue;
                 }
 
-                double stepCost = calculateStepCost(world, current, nb, isElytraMode);
-                double newG = current.g + stepCost;
-
-                if (newG < bestG.getOrDefault(nb, Double.MAX_VALUE)) {
-                    bestG.put(nb, newG);
-                    open.add(new PathNode(nb, newG, HEURISTIC_WEIGHT * heuristic(nb, goal), current, newFall));
-                }
+                bestG.put(nb, newG);
+                open.add(new PathNode(nb, newG, HEURISTIC_WEIGHT * heuristic(nb, goal), current, 0));
             }
         }
 
+        if (segmented) {
+            // A shorter leg is still useful at the edge of generated terrain.
+            return minH < heuristic(start, goal) - 5.0
+                    ? new PathResult(interpolate(reconstructPath(closestNode)), false, true)
+                    : new PathResult(List.of(), false);
+        }
         if (closestNode != null && minH < heuristic(start, goal) - 5.0) {
             // A* found progress toward the goal but hit the node/time cap.
             // Build a combined path: real terrain up to the furthest point reached,
@@ -183,7 +211,7 @@ public final class Pathfinder {
         Vec3   src  = new Vec3(from.getX() + 0.5, y, from.getZ() + 0.5);
         Vec3   dest = new Vec3(goal.getX() + 0.5, y, goal.getZ() + 0.5);
         double len  = src.distanceTo(dest);
-        int    steps = Math.max(1, (int) Math.ceil(len / POINT_SPACING));
+        int    steps = Math.clamp((long) Math.ceil(len / POINT_SPACING), 1, MAX_FALLBACK_STEPS);
 
         for (int i = 0; i <= steps; i++) {
             double t = (double) i / steps;
@@ -199,7 +227,17 @@ public final class Pathfinder {
     // Helpers
     // -----------------------------------------------------------------------
 
-    /** Manhattan-distance heuristic (admissible for grid movement). */
+    private static boolean needsWalkingLeg(BlockPos from, BlockPos to) {
+        return horizontalDistanceSquared(from, to) > WALKING_LEG * WALKING_LEG;
+    }
+
+    private static double horizontalDistanceSquared(BlockPos from, BlockPos to) {
+        double dx = from.getX() - to.getX();
+        double dz = from.getZ() - to.getZ();
+        return dx * dx + dz * dz;
+    }
+
+    /** Manhattan-distance heuristic. */
     private static double heuristic(BlockPos a, BlockPos b) {
         return Math.abs(a.getX() - b.getX())
                 + Math.abs(a.getY() - b.getY())
@@ -214,15 +252,12 @@ public final class Pathfinder {
         return Math.sqrt(dx * dx + dy * dy + dz * dz);
     }
 
-    /**
-     * Returns the 26 surrounding candidate neighbour positions for {@code pos}.
-     */
-    private static List<BlockPos> getNeighbours(BlockPos pos) {
-        List<BlockPos> neighbours = new ArrayList<>(26);
+    private static List<BlockPos> getNeighbours(BlockPos pos, boolean walking) {
+        List<BlockPos> neighbours = new ArrayList<>(walking ? 42 : 26);
         for (int dx = -1; dx <= 1; dx++) {
-            for (int dy = -1; dy <= 1; dy++) {
+            for (int dy = walking ? -3 : -1; dy <= 1; dy++) {
                 for (int dz = -1; dz <= 1; dz++) {
-                    if (dx == 0 && dy == 0 && dz == 0) continue;
+                    if (dx == 0 && dz == 0 && (dy == 0 || dy < -1)) continue;
                     neighbours.add(pos.offset(dx, dy, dz));
                 }
             }
@@ -230,77 +265,45 @@ public final class Pathfinder {
         return neighbours;
     }
 
-    /**
-     * Calculates the movement cost (penalty) for moving from one block to another.
-     * Enforces the "survival mode" aggressive pathfinding logic.
-     */
-    private static double calculateStepCost(net.minecraft.world.level.BlockGetter world, PathNode current, BlockPos to, boolean isElytraMode) {
-        BlockPos from = current.pos;
-        double dist = distance(from, to);
-        com.lumengps.data.GpsConfig config = com.lumengps.data.GpsConfig.getInstance();
-        
-        if (isElytraMode) {
-            if (BlockUtil.isFlyable(world, to)) return dist;
-            return dist + 200.0; // Heavy penalty for mining in flight mode
-        }
-
-        if (!config.intelligentMode) {
-            // Straight mode fallback: just treat air as free, solids as obstacles
-            if (BlockUtil.isPassable(world, to) && BlockUtil.isPassable(world, to.above())) return dist;
-            return dist + 100.0;
-        }
-
-        // To stand in a block, feet must be occupyable and head must be free
-        boolean toPassable = BlockUtil.canOccupy(world, to) && BlockUtil.isPassable(world, to.above());
-        
-        boolean isWaterFloor = BlockUtil.isWater(world, to.below());
-        boolean isLavaFloor = world.getBlockState(to.below()).getFluidState().is(net.minecraft.world.level.material.Fluids.LAVA);
-        boolean fluidSupport = (config.allowWater && isWaterFloor) || (config.allowLava && isLavaFloor);
-        boolean toHasFloor = BlockUtil.hasSolidFloor(world, to.below()) || fluidSupport;
-
-        int dy = to.getY() - from.getY();
-        int dx = Math.abs(to.getX() - from.getX());
-        int dz = Math.abs(to.getZ() - from.getZ());
-        boolean isHorizontal = (dy == 0 && (dx > 0 || dz > 0));
-
-        if (toPassable) {
-            if (isHorizontal) {
-                if (toHasFloor) return dist; // Normal walk
-                
-                // Jumping across a gap / walking on air
-                if (current.fallDistance > 2) return dist + 500.0; // Impossible to jump horizontally forever
-                return dist + 5.0; // Penalty for jumping a small gap
-            } else if (dy < 0) { // Moving down
-                // Climbables (ladders, vines) or water
-                if (BlockUtil.isClimbable(world, to)) return dist;
-
-                // MLG Water handling
-                if (config.allowWater && isWaterFloor) return dist; // Landing in water
-
-                if (toHasFloor) { // Stepping down safely onto a block
-                    if (current.fallDistance >= 3) {
-                        return dist + (current.fallDistance - 2) * 5.0; // Penalty for fall damage (accumulates after 3 blocks)
-                    }
-                    return dist;
-                }
-                
-                // Falling through air
-                if (current.fallDistance < 3) return dist; // Free fall up to 3 blocks
-                return dist + 5.0; // Penalty accumulates per block fallen beyond safe fall height
-            } else if (dy > 0) { // Moving up
-                if (BlockUtil.isClimbable(world, to)) return dist; // Climbing ladder/vine/water
-                return dist + 15.0; // Pillaring up / Jumping up blocks
-            }
-        } else {
-            // Mining/Breaking required
-            if (dy > 0) return dist + 100.0; // Mining upwards
-            if (dy < 0) return dist + 60.0; // Mining downwards
-            return dist + 80.0; // Mining horizontally
-        }
-        return dist;
+    private static boolean exposedIce(BlockGetter world, BlockPos floor) {
+        return world.getBlockState(floor).is(BlockTags.ICE)
+                && (BlockUtil.isWater(world, floor.north()) || BlockUtil.isWater(world, floor.south())
+                || BlockUtil.isWater(world, floor.east()) || BlockUtil.isWater(world, floor.west()));
     }
 
+    private static boolean canMove(BlockGetter world, BlockPos from, BlockPos to, boolean walking,
+                                   boolean water, boolean lava) {
+        int dx = to.getX() - from.getX();
+        int dy = to.getY() - from.getY();
+        int dz = to.getZ() - from.getZ();
+        if (walking) {
+            if (!BlockUtil.isWalkable(world, to, water, lava)) return false;
+            if (dy == 1 || dy == -3) {
+                double rise = dy + BlockUtil.surfaceOffset(world, to) - BlockUtil.surfaceOffset(world, from);
+                if (rise > 1.20 || rise < -3) return false;
+            }
+            if (dx == 0 && dz == 0 && !BlockUtil.isClimbable(world, from)
+                    && !BlockUtil.isClimbable(world, to)) return false;
+        } else if (!clearColumn(world, to, water, lava)) {
+            return false;
+        }
 
+        // Check the space swept by the player's head on ascent and descent.
+        if (dy > 0 && !BlockUtil.isClear(world, from.above(2), water, lava)) return false;
+        for (int i = 2; i <= 1 - dy; i++) {
+            if (!BlockUtil.isClear(world, to.above(i), water, lava)) return false;
+        }
+
+        // A player's width prevents squeezing between two touching corners.
+        if (dx == 0 || dz == 0) return true;
+        BlockPos corner = from.above(Math.max(dy, 0));
+        return clearColumn(world, corner.offset(dx, 0, 0), water, lava)
+                && clearColumn(world, corner.offset(0, 0, dz), water, lava);
+    }
+
+    private static boolean clearColumn(BlockGetter world, BlockPos pos, boolean water, boolean lava) {
+        return BlockUtil.isClear(world, pos, water, lava) && BlockUtil.isClear(world, pos.above(), water, lava);
+    }
 
     /** Walks parent pointers to build the ordered path from start → goal. */
     private static List<BlockPos> reconstructPath(PathNode node) {
@@ -331,17 +334,28 @@ public final class Pathfinder {
             double ax = a.getX() + 0.5, ay = a.getY() + 1.0, az = a.getZ() + 0.5;
             double bx = b.getX() + 0.5, by = b.getY() + 1.0, bz = b.getZ() + 0.5;
 
-            double segLen = Math.sqrt(Math.pow(bx-ax,2) + Math.pow(by-ay,2) + Math.pow(bz-az,2));
-            int steps = Math.max(1, (int) Math.ceil(segLen / POINT_SPACING));
-
-            for (int s = 0; s < steps; s++) {
-                double t = (double) s / steps;
-                points.add(new Vec3(ax + (bx-ax)*t, ay + (by-ay)*t, az + (bz-az)*t));
+            // Leave the edge before descending so the trail never cuts through the cliff.
+            if (ay - by > 1) {
+                appendSegment(points, ax, ay, az, bx, ay, bz);
+                appendSegment(points, bx, ay, bz, bx, by, bz);
+            } else {
+                appendSegment(points, ax, ay, az, bx, by, bz);
             }
         }
 
-        BlockPos last = nodes.get(nodes.size() - 1);
+        BlockPos last = nodes.getLast();
         points.add(new Vec3(last.getX() + 0.5, last.getY() + 1.0, last.getZ() + 0.5));
         return points;
+    }
+
+    private static void appendSegment(List<Vec3> points, double ax, double ay, double az,
+                                      double bx, double by, double bz) {
+        double segLen = Math.sqrt(Math.pow(bx-ax,2) + Math.pow(by-ay,2) + Math.pow(bz-az,2));
+        int steps = Math.max(1, (int) Math.ceil(segLen / POINT_SPACING));
+
+        for (int s = 0; s < steps; s++) {
+            double t = (double) s / steps;
+            points.add(new Vec3(ax + (bx-ax)*t, ay + (by-ay)*t, az + (bz-az)*t));
+        }
     }
 }

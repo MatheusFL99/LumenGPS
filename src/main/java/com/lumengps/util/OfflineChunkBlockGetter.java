@@ -93,14 +93,22 @@ public final class OfflineChunkBlockGetter implements BlockGetter {
     }
 
     private LevelChunkSection[] resolveChunk(int cx, int cz) {
-        // Fast path: chunk already in memory
-        LevelChunk loaded = level.getChunkSource().getChunkNow(cx, cz);
-        if (loaded != null) {
-            return loaded.getSections();
-        }
-
-        // Slow path: read from disk via ChunkMap (extends SimpleRegionStorage)
         try {
+            // getChunkNow returns null on worker threads. Copy on the server thread so
+            // unsaved terrain is visible without sharing mutable palettes with A*.
+            LevelChunkSection[] snapshot = level.getServer().submit(() -> {
+                LevelChunk loaded = level.getChunkSource().getChunkNow(cx, cz);
+                if (loaded == null) return null;
+                LevelChunkSection[] source = loaded.getSections();
+                LevelChunkSection[] copies = new LevelChunkSection[source.length];
+                for (int i = 0; i < source.length; i++) {
+                    if (!source[i].hasOnlyAir()) copies[i] = source[i].copy();
+                }
+                return copies;
+            }).get(DISK_READ_TIMEOUT_MS, TimeUnit.MILLISECONDS);
+            if (snapshot != null) return snapshot;
+
+            // Slow path: read unloaded chunks through ChunkMap.
             ChunkPos cp = new ChunkPos(cx, cz);
             Optional<CompoundTag> tagOpt = level.getChunkSource().chunkMap
                     .read(cp)
@@ -110,7 +118,7 @@ public final class OfflineChunkBlockGetter implements BlockGetter {
 
             return parseSections(tagOpt.get());
         } catch (Exception e) {
-            com.lumengps.LumenGPS.LOGGER.warn("[LumenGPS] Failed to read chunk [{},{}] from disk: {}", cx, cz, e.getMessage());
+            com.lumengps.LumenGPS.LOGGER.warn("[LumenGPS] Failed to read chunk [{},{}]: {}", cx, cz, e.getMessage());
             return null;
         }
     }

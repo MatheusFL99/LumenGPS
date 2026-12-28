@@ -8,6 +8,7 @@ import com.lumengps.navigation.DimensionNavigation.Point;
 import com.lumengps.navigation.LoadedPortalSearch;
 import net.minecraft.core.BlockPos;
 import com.lumengps.pathfinding.Pathfinder;
+import com.lumengps.pathfinding.PathResult;
 import com.lumengps.navigation.DimensionNavigation.Purpose;
 import com.lumengps.navigation.NavigationNotice;
 import com.lumengps.navigation.NavigationRequests;
@@ -37,16 +38,28 @@ public final class ServerGpsManager {
     }
 
     private static final double RENDER_RADIUS = 30.0;
+    // Leave the foreground clear of bright particles behind the vanilla action bar.
+    private static final double HUD_CLEARANCE = 4.0;
+    private static final double NEAR_GLOW_RADIUS = 10.0;
+    private static final double NEAR_GLOW_SPACING = 1.5;
+    private static final double ARRIVAL_HEIGHT = 1.5;
     private static final int TICK_INTERVAL = 2;
     private static final double WAYPOINT_SNAP_DISTANCE = 2.5;
+    private static final double WALKING_SNAP_DISTANCE = 1.5;
+    // Around 20–32 blocks of interpolated trail, bounded even on very long routes.
+    private static final int REJOIN_LOOKAHEAD = 64;
+    private static final int CONTINUE_WITHIN = 24;
+    private static final int REPLAN_DISTANCE = 10;
     private static final long RECALC_INTERVAL_MS = 5_000;
 
     public record ActiveRoute(List<Vec3> route, String targetName, Vec3 targetPos, boolean isElytra, String style,
-                              UUID trackedPlayerUUID, long lastRecalcTime, Ticket request, Purpose purpose) {}
+                              UUID trackedPlayerUUID, long lastRecalcTime, Ticket request, Purpose purpose,
+                              boolean partial) {}
 
     private final Map<UUID, ActiveRoute> activeRoutes = new ConcurrentHashMap<>();
     private final NavigationRequests requests = new NavigationRequests();
     private final Map<UUID, Ticket> recalculating = new HashMap<>();
+    private final Set<UUID> fallbackWarnings = new HashSet<>();
     private record Crossing(String name, boolean serverScope, Waypoint destination) {
         boolean stillExists(UUID owner) {
             var current = serverScope ? ServerWaypointManager.getInstance().getWaypoint(name)
@@ -77,13 +90,18 @@ public final class ServerGpsManager {
 
     public void setRoute(Ticket ticket, ServerPlayer player, List<Vec3> route, String targetName,
                          Vec3 targetPos, boolean isElytra, String style, Purpose purpose) {
+        setRoute(ticket, player, new PathResult(route, false), targetName, targetPos, isElytra, style, purpose);
+    }
+
+    public void setRoute(Ticket ticket, ServerPlayer player, PathResult result, String targetName,
+                         Vec3 targetPos, boolean isElytra, String style, Purpose purpose) {
         if (!isCurrent(ticket, player)) return;
         UUID playerId = ticket.playerId();
-        if (route.isEmpty()) {
+        if (result.isEmpty()) {
             clear(playerId);
         } else {
-            activeRoutes.put(playerId, new ActiveRoute(new ArrayList<>(route), targetName, targetPos, isElytra, style,
-                    null, 0, ticket, purpose));
+            activeRoutes.put(playerId, new ActiveRoute(new ArrayList<>(result.points()), targetName, targetPos, isElytra, style,
+                    null, System.currentTimeMillis(), ticket, purpose, result.partial()));
         }
     }
 
@@ -95,11 +113,12 @@ public final class ServerGpsManager {
             clear(playerId);
         } else {
             activeRoutes.put(playerId, new ActiveRoute(new ArrayList<>(route), targetName, targetPos, false, style,
-                    trackedPlayerUUID, System.currentTimeMillis(), ticket, Purpose.WAYPOINT));
+                    trackedPlayerUUID, System.currentTimeMillis(), ticket, Purpose.WAYPOINT, false));
         }
     }
 
     public void clear(UUID playerId) {
+        fallbackWarnings.remove(playerId);
         crossings.remove(playerId);
         searches.remove(playerId);
         requests.invalidate(playerId);
@@ -108,6 +127,7 @@ public final class ServerGpsManager {
     }
 
     public void clearAll() {
+        fallbackWarnings.clear();
         crossings.clear();
         searches.clear();
         requests.clearAll();
@@ -169,8 +189,9 @@ public final class ServerGpsManager {
                 return;
             }
 
-            setRoute(ticket, player, result.points(), crossing.name(), Vec3.atBottomCenterOf(goal),
+            setRoute(ticket, player, result, crossing.name(), Vec3.atBottomCenterOf(goal),
                     false, crossing.destination().style(), purpose);
+            warnIfFallback(player, result, crossing.name());
             if (purpose.isFinalDestination()) crossings.remove(ticket.playerId());
             else player.sendSystemMessage(notice(NavigationNotice.READY));
         });
@@ -210,6 +231,21 @@ public final class ServerGpsManager {
 
     private static Component notice(NavigationNotice notice, Object... args) {
         return Component.translatableWithFallback(notice.key(), notice.fallback(), args);
+    }
+
+    private static Component message(String key, String fallback, Object... args) {
+        return Component.literal("§b[LumenGPS]§r ").append(
+                Component.translatableWithFallback("lumengps.command." + key, fallback, args));
+    }
+
+    public void warnIfFallback(ServerPlayer player, PathResult result, String name) {
+        if (!result.isFallback()) {
+            fallbackWarnings.remove(player.getUUID());
+        } else if (fallbackWarnings.add(player.getUUID())) {
+            player.sendSystemMessage(message("route_blocked_fallback",
+                    "Rota calculada com trecho em linha reta até '%s' (%s pontos). "
+                    + "§eEsse trecho pode atravessar obstáculos ou áreas perigosas.§r", name, result.points().size()));
+        }
     }
 
     public boolean isActive(UUID playerId) {
@@ -253,18 +289,23 @@ public final class ServerGpsManager {
 
             // Handle player-tracking routes
             if (routeData.trackedPlayerUUID() != null) {
+                if (!GpsConfig.getInstance().enablePlayerTracking) {
+                    clear(playerId);
+                    player.sendSystemMessage(message("follow.disabled", "Rastreamento de jogadores desabilitado neste servidor."));
+                    continue;
+                }
                 ServerPlayer trackedPlayer = server.getPlayerList().getPlayer(routeData.trackedPlayerUUID());
 
                 // Tracked player went offline
                 if (trackedPlayer == null) {
-                    player.sendSystemMessage(Component.literal("§b[LumenGPS]§r Jogador '" + routeData.targetName() + "' ficou offline. Rota cancelada."));
+                    player.sendSystemMessage(message("follow.player_offline", "Jogador §e%s§r ficou offline. Rota cancelada.", routeData.targetName()));
                     clear(playerId);
                     continue;
                 }
 
                 // Tracked player changed dimension
                 if (!trackedPlayer.level().dimension().equals(player.level().dimension())) {
-                    player.sendSystemMessage(Component.literal("§b[LumenGPS]§r Jogador '" + routeData.targetName() + "' mudou de dimensão. Rota cancelada."));
+                    player.sendSystemMessage(message("follow.dimension_changed", "Jogador §e%s§r mudou de dimensão. Rota cancelada.", routeData.targetName()));
                     clear(playerId);
                     continue;
                 }
@@ -282,16 +323,16 @@ public final class ServerGpsManager {
                         world,
                         player.blockPosition(),
                         trackedPlayer.blockPosition(),
-                        false,
+                        player.isFallFlying(),
                         result -> {
                             recalculating.remove(playerId, ticket);
                             if (!isCurrent(ticket, player)) return;
                             ServerPlayer currentTarget = server.getPlayerList().getPlayer(routeData.trackedPlayerUUID());
-                            if (currentTarget != trackedPlayer || !currentTarget.level().dimension().equals(player.level().dimension())) {
-                                clear(playerId);
-                                return;
-                            }
+                            // The next tick reports the reason for cancellation to the follower.
+                            if (!GpsConfig.getInstance().enablePlayerTracking || currentTarget != trackedPlayer
+                                    || !currentTarget.level().dimension().equals(player.level().dimension())) return;
                             if (!result.points().isEmpty()) {
+                                warnIfFallback(player, result, routeData.targetName());
                                 activeRoutes.put(playerId, new ActiveRoute(
                                     new ArrayList<>(result.points()),
                                     routeData.targetName(),
@@ -299,7 +340,7 @@ public final class ServerGpsManager {
                                     false,
                                     routeData.style(),
                                     routeData.trackedPlayerUUID(),
-                                    System.currentTimeMillis(), ticket, Purpose.WAYPOINT
+                                    System.currentTimeMillis(), ticket, Purpose.WAYPOINT, false
                                 ));
                             }
                         }
@@ -313,7 +354,7 @@ public final class ServerGpsManager {
                         false,
                         routeData.style(),
                         routeData.trackedPlayerUUID(),
-                        routeData.lastRecalcTime(), routeData.request(), routeData.purpose()
+                        routeData.lastRecalcTime(), routeData.request(), routeData.purpose(), false
                     ));
                 }
 
@@ -322,7 +363,7 @@ public final class ServerGpsManager {
 
                 // 1. Check Arrival (closer radius for tracking: 3 blocks)
                 if (playerPos.distanceToSqr(targetPos) <= 9.0) {
-                    player.sendSystemMessage(Component.literal("§b[LumenGPS]§r §aVocê alcançou " + routeData.targetName() + "!§r"));
+                    player.sendSystemMessage(message("follow.reached", "§aVocê alcançou %s!§r", routeData.targetName()));
                     world.playSound(null, player.blockPosition(), SoundEvents.PLAYER_LEVELUP, SoundSource.PLAYERS, 0.5f, 1.0f);
                     clear(playerId);
                     continue;
@@ -331,11 +372,13 @@ public final class ServerGpsManager {
                 // 2. HUD / Actionbar
                 if (GpsConfig.getInstance().showHud) {
                     int dist = (int) Math.round(Math.sqrt(playerPos.distanceToSqr(targetPos)));
-                    player.connection.send(new net.minecraft.network.protocol.game.ClientboundSetActionBarTextPacket(Component.literal("§bLumenGPS: §e" + dist + "m §7(" + routeData.targetName() + " - seguindo)")));
+                    player.connection.send(new net.minecraft.network.protocol.game.ClientboundSetActionBarTextPacket(
+                            Component.translatableWithFallback("lumengps.command.follow.hud",
+                                    "§e%s m   §bLumenGPS   §fSeguindo %s", dist, routeData.targetName())));
                 }
 
                 // 3. Advance route
-                advanceRoute(player, routeData.route());
+                advanceRoute(player, routeData.route(), WAYPOINT_SNAP_DISTANCE);
 
                 // 4. Spawn Particles
                 if (shouldSpawnParticles) {
@@ -362,9 +405,11 @@ public final class ServerGpsManager {
             // 1. Check Arrival
             boolean portalApproach = routeData.purpose() == Purpose.PORTAL_APPROACH;
             double arrivalRadiusSquared = portalApproach ? 2.25 : 49.0;
-            if (targetPos != null && playerPos.distanceToSqr(targetPos) <= arrivalRadiusSquared) {
+            boolean walkingToWaypoint = routeData.purpose().isFinalDestination() && !player.isFallFlying();
+            if (targetPos != null && playerPos.distanceToSqr(targetPos) <= arrivalRadiusSquared
+                    && (!walkingToWaypoint || Math.abs(targetPos.y - playerPos.y) <= ARRIVAL_HEIGHT)) {
                 if (routeData.purpose().isFinalDestination()) {
-                    player.sendSystemMessage(Component.literal("§b[LumenGPS]§r §aVocê chegou ao seu destino!§r"));
+                    player.sendSystemMessage(message("destination_reached", "§aVocê chegou ao seu destino!§r"));
                     world.playSound(null, player.blockPosition(), SoundEvents.PLAYER_LEVELUP, SoundSource.PLAYERS, 0.5f, 1.0f);
                     clear(playerId);
                 } else {
@@ -375,17 +420,22 @@ public final class ServerGpsManager {
                 continue;
             }
 
-            // 2. HUD / Actionbar
+            boolean walkingTrail = walkingToWaypoint && GpsConfig.getInstance().intelligentMode;
+            advanceRoute(player, routeData.route(), walkingTrail ? WALKING_SNAP_DISTANCE : WAYPOINT_SNAP_DISTANCE);
+            // Point at the next turn, even if a steep step hides the trail.
             if (GpsConfig.getInstance().showHud && targetPos != null) {
                 int dist = (int) Math.round(Math.sqrt(playerPos.distanceToSqr(targetPos)));
+                String turn = walkingTrail
+                        ? turnHint(playerPos, player.getYRot(), routeData.route()) : "";
                 Component hud = routeData.purpose().isFinalDestination()
-                        ? Component.literal("§bLumenGPS: §e" + dist + "m §7(" + routeData.targetName() + ")")
+                        ? waypointHud(dist, targetPos.y - playerPos.y, turn, routeData.targetName())
                         : notice(portalApproach ? NavigationNotice.PORTAL_HUD : NavigationNotice.HUD, dist, routeData.targetName());
                 player.connection.send(new net.minecraft.network.protocol.game.ClientboundSetActionBarTextPacket(hud));
             }
 
-            // 3. Advance route
-            advanceRoute(player, routeData.route());
+            if (routeData.partial() && !player.isFallFlying() && player.onGround()) {
+                continueWalking(world, player, routeData);
+            }
 
             // 4. Spawn Particles
             if (shouldSpawnParticles) {
@@ -398,8 +448,21 @@ public final class ServerGpsManager {
                 };
 
                 double radiusSq = RENDER_RADIUS * RENDER_RADIUS;
+                // Keep close-range guidance for a destination on another floor. Far
+                // away, an altitude difference should not obscure the action bar.
+                double minSq = GpsConfig.getInstance().showHud && routeData.purpose().isFinalDestination()
+                        && targetPos != null && playerPos.distanceToSqr(targetPos) > arrivalRadiusSquared
+                        ? HUD_CLEARANCE * HUD_CLEARANCE : 0;
+                Vec3 lastGlow = null;
                 for (Vec3 point : routeData.route()) {
-                    if (playerPos.distanceToSqr(point) > radiusSq) continue;
+                    double distanceSq = playerPos.distanceToSqr(point);
+                    if (distanceSq > radiusSq) continue;
+                    if (distanceSq < minSq && (point.y < playerPos.y + 1.75 || distanceSq < 6.25)) continue;
+                    // Long-lived glow particles can still reach the camera at walking speed.
+                    if (pt == ParticleTypes.GLOW && minSq > 0 && distanceSq < NEAR_GLOW_RADIUS * NEAR_GLOW_RADIUS) {
+                        if (lastGlow != null && lastGlow.distanceToSqr(point) < NEAR_GLOW_SPACING * NEAR_GLOW_SPACING) continue;
+                        lastGlow = point;
+                    }
                     world.sendParticles(player, pt, true, true, point.x, point.y, point.z, 1, 0.0, pt == ParticleTypes.GLOW ? 0.02 : 0.0, 0.0, 0.0);
                 }
 
@@ -415,13 +478,69 @@ public final class ServerGpsManager {
         }
     }
 
-    private void advanceRoute(ServerPlayer player, List<Vec3> route) {
+    private void continueWalking(ServerLevel world, ServerPlayer player, ActiveRoute leg) {
+        UUID id = player.getUUID();
+        if (recalculating.containsKey(id)
+                || System.currentTimeMillis() - leg.lastRecalcTime() < RECALC_INTERVAL_MS) return;
+        var points = leg.route();
+        Vec3 pos = player.position();
+        if (!points.isEmpty() && pos.distanceToSqr(points.getLast()) > CONTINUE_WITHIN * CONTINUE_WITHIN
+                && pos.distanceToSqr(points.getFirst()) < REPLAN_DISTANCE * REPLAN_DISTANCE) return;
+
+        // Keep rendering the current leg until its successor is ready. A clear,
+        // replacement, arrival or dimension change must invalidate late callbacks.
+        Ticket ticket = leg.request();
+        recalculating.put(id, ticket);
+        Pathfinder.computeAsync(world, player.blockPosition(), BlockPos.containing(leg.targetPos()), false, result -> {
+            recalculating.remove(id, ticket);
+            if (!isCurrent(ticket, player) || activeRoutes.get(id) != leg) return;
+            if (result.isEmpty()) {
+                clear(id);
+                player.sendSystemMessage(message("route_not_found",
+                        "Não foi possível encontrar um caminho para §e%s§r. O destino é alcançável?", leg.targetName()));
+                return;
+            }
+            setRoute(ticket, player, result, leg.targetName(), leg.targetPos(), false, leg.style(), leg.purpose());
+            warnIfFallback(player, result, leg.targetName());
+        });
+    }
+
+    private static String turnHint(Vec3 pos, float yaw, List<Vec3> points) {
+        for (Vec3 point : points) {
+            double dx = point.x - pos.x, dz = point.z - pos.z;
+            double horizontal = dx * dx + dz * dz;
+            if (horizontal < 1) continue;
+            if (horizontal > REPLAN_DISTANCE * REPLAN_DISTANCE) return "";
+            double turn = Math.IEEEremainder(Math.toDegrees(Math.atan2(-dx, dz)) - yaw, 360);
+            return Math.abs(turn) < 12 ? "↑" : turn < 0 ? "←" : "→";
+        }
+        return "";
+    }
+
+    private static Component waypointHud(int distance, double deltaY, String turn, String name) {
+        String elevation = Math.abs(deltaY) <= ARRIVAL_HEIGHT ? ""
+                : "  §f" + (deltaY > 0 ? "↑" : "↓") + Math.round(Math.abs(deltaY)) + " m";
+        String direction = turn.isEmpty() ? "" : "   §6" + turn;
+        return Component.literal("§e" + distance + " m" + elevation + direction + "   §bLumenGPS   §f" + name);
+    }
+
+    private void advanceRoute(ServerPlayer player, List<Vec3> route, double snapDistance) {
         if (route.isEmpty()) return;
         Vec3 playerPos = player.position().add(0, 1, 0); // compare at eye-ish height
-        double snapSq = WAYPOINT_SNAP_DISTANCE * WAYPOINT_SNAP_DISTANCE;
+        double snapSq = snapDistance * snapDistance;
 
-        while (!route.isEmpty() && playerPos.distanceToSqr(route.get(0)) < snapSq) {
-            route.remove(0);
+        // A jump, a short detour or a delayed movement packet can skip the first
+        // point. Rejoin at the first nearby stretch on the player's own floor.
+        int next = 0;
+        if (playerPos.distanceToSqr(route.getFirst()) >= snapSq) {
+            int limit = Math.min(REJOIN_LOOKAHEAD, route.size());
+            for (next = 1; next < limit; next++) {
+                Vec3 point = route.get(next);
+                if (Math.abs(point.y - playerPos.y) <= 1 && playerPos.distanceToSqr(point) < snapSq) break;
+            }
+            if (next == limit) return;
         }
+        while (next < route.size() && playerPos.distanceToSqr(route.get(next)) < snapSq) next++;
+        route.subList(0, next).clear();
     }
 }

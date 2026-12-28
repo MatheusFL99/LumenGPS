@@ -68,6 +68,9 @@ public final class DimensionVerification implements ModInitializer {
         GpsConfig.getInstance().enableDimensionAssist = true;
         GpsConfig.getInstance().showHud = false;
         var world = server.overworld();
+        // Synthetic players do not keep the fixture loaded during the incremental search.
+        world.setChunkForced(0, 0, true);
+        world.setChunkForced(1, 0, true);
         // Fixtures bypass portal physics intentionally. This checks active block discovery.
         world.setBlock(new BlockPos(12, -60, 0), Blocks.NETHER_PORTAL.defaultBlockState(), 2);
         world.setBlock(new BlockPos(24, -60, 0), Blocks.NETHER_PORTAL.defaultBlockState(), 2);
@@ -82,6 +85,9 @@ public final class DimensionVerification implements ModInitializer {
 
     private void advance(MinecraftServer server) throws Exception {
         if (System.currentTimeMillis() > deadline) throw new AssertionError("Timeout at dimension stage " + stage);
+        if (hasNotice(NavigationNotice.FAILED)) {
+            throw new AssertionError("Route computation failed at dimension stage " + stage + " at " + player.position());
+        }
         var gps = ServerGpsManager.getInstance();
         var route = route();
         if (stage == 0) {
@@ -92,6 +98,18 @@ public final class DimensionVerification implements ModInitializer {
             player.setPos(12.5, -60, 0.5);
             gps.onServerTick(server);
             check(!gps.isActive(OWNER) && state("crossings").containsKey(OWNER), "intermediate arrival retains continuation");
+            // The synthetic player provides no chunk ticket between crossings.
+            // Keep only the test exit loaded and seal it against falling gravel/lava.
+            var nether = server.getLevel(Level.NETHER);
+            nether.setChunkForced(0, 0, true);
+            for (int x = -1; x <= 11; x++) {
+                for (int y = 63; y <= 66; y++) {
+                    for (int z = -1; z <= 1; z++) {
+                        boolean inside = x >= 0 && x <= 10 && y >= 64 && y <= 65 && z == 0;
+                        nether.setBlock(new BlockPos(x, y, z), (inside ? Blocks.AIR : Blocks.STONE).defaultBlockState(), 2);
+                    }
+                }
+            }
             changeLevel(server, Level.NETHER, 0.5, 64);
             check(hasNotice(NavigationNotice.RESUMING), "dimension handler announces automatic resume");
             next(1);
@@ -112,6 +130,7 @@ public final class DimensionVerification implements ModInitializer {
             if (route == null) return;
             check(route.targetPos().x == 160.5 && route.style().equals("fire"), "automatic continuation preserves server scope");
             gps.clear(OWNER);
+            server.getLevel(Level.NETHER).setChunkForced(0, 0, false);
             changeLevel(server, Level.OVERWORLD, 0.5, -60);
             WaypointManager.get(OWNER).add("shortcut", new BlockPos(80, 64, 0), "minecraft:the_nether", "soul");
             command(server, "gps shortcut");
@@ -141,6 +160,9 @@ public final class DimensionVerification implements ModInitializer {
             check(!state("crossings").containsKey(OWNER), "accepted replacement clears crossing intent");
             gps.clear(OWNER);
             // Move outside all fixture portals. The original estimate remains within world bounds.
+            // setPos alone does not load the ground beneath a synthetic player.
+            server.overworld().setChunkForced(1000 >> 4, 0, true);
+            server.overworld().setBlock(new BlockPos(1000, -61, 0), Blocks.STONE.defaultBlockState(), 2);
             player.setPos(1000.5, -60, 0.5);
             command(server, "gps go destination personal");
             next(4);

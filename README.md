@@ -16,14 +16,15 @@ Since it is a **server-side** mod, **players do not need to install the mod on t
 ### 🌟 Features
 
 - **Fully Server-Side:** No client mod required! Players can see the glowing trail and use all commands using their vanilla Minecraft client.
-- **Offline Chunk Pathfinding:** Calculates paths even through unloaded or unexplored chunks by reading `.mca` region files directly from the server disk asynchronously.
-- **Visual Navigation (Glowing Trail):** Particles guide you along the correct path, avoiding obstacles, descending cliffs, and climbing blocks.
+- **Terrain:** The GPS uses snapshots of loaded chunks and reads previously saved chunks asynchronously. If a short route or flight needs a straight aerial line, chat warns that this guidance can cross hazards.
+- **Walking on slopes:** Intelligent mode favors gradual descents and avoids unnecessary jumps. A drop of up to three blocks can still be used. The HUD shows the height difference to the destination (↑ above, ↓ below). On foot, a waypoint counts as reached within seven blocks only if the height difference is at most 1.5 blocks.
 - **Server Waypoints (Global):** Operators (OPs) can register global waypoints (like `/spawn`, `/village`) that any player can view and navigate to.
 - **Interactive Prompts (Emoteless & Safe):** Clickable chat actions with overwrite confirmations, removal prompts, and smart conflict resolution when personal and server waypoints share the same name.
 - **Optimized A\* Pathfinding:** Runs on Virtual Threads with an increased node limit (400k nodes) and an 8-second timeout, ensuring the server main thread **never freezes**.
-- **Aerial Fallback & Extension:** Generates straight elevated paths if A* fails, or extends a partial ground path with a straight line to guide you all the way.
+- **Exploring on foot:** In intelligent mode, long walks use ground routes of about 64 blocks. Within 24 blocks of a leg's end, the GPS can plan the next leg using newly explored terrain. It keeps the original destination on the HUD, never forces chunks to load and reports when it cannot find a way forward.
+- **Walking directions:** Follow the gold arrow for the next turn relative to your view. The white arrow and height show the elevation difference to the destination.
 - **Persistent Storage:** Waypoints are stored in JSON format per-player and per-server in the server `config` directory.
-- **Automatic Route Cleanup:** The trail gradually disappears behind you as you walk.
+- **Automatic Route Cleanup:** The trail fades behind you as you walk. If you miss a point around a bend, the GPS can pick up the next nearby stretch on your level.
 
 ### Assisted dimension crossing (1.2.0, opt-in)
 
@@ -40,7 +41,8 @@ All commands are under the `/gps` root. The mod uses the Fabric command API, off
 | `/gps <name>` | Shortcut for `/gps go <name>`. Navigate instantly! |
 | `/gps add <name>` | Saves your current position as a personal waypoint. |
 | `/gps addcord <name> <coordinates>` | Saves specific coordinates as a personal waypoint. |
-| `/gps list` | Lists personal and server waypoints with clickable `[Ir]`, `[Compartilhar]`, and `[Remover]` (OP only) buttons. |
+| `/gps list` | Lists personal and server waypoints. Only operators can remove global waypoints. |
+| `/gps follow <player>` | Tracks an online player in your dimension every five seconds. Disabling tracking stops active tracking routes. |
 | `/gps go <name> [scope]` | Calculates and displays the particle trail to the waypoint. |
 | `/gps share <name> [scope]` | Shares the waypoint in public chat with an `[Adicionar]` button. |
 | `/gps remove <name>` | Deletes a saved personal waypoint (with confirmation). |
@@ -99,7 +101,7 @@ After reading the [Minecraft EULA](https://aka.ms/MinecraftEULA), run:
 This builds the release JAR and a separate verification-only mod, downloads the official Fabric server launcher/API, and runs a new server twice on `127.0.0.1:25585`. Worlds, config fixtures and logs stay under a new `build/verification/server-<id>/` directory; both processes stop automatically. It checks command handlers with synthetic players, all ten config keys and six global admin endpoints, non-OP denial without memory/file mutation, OP save/reload, read-only menus, asynchronous routes, timed tracking recalculation, dimension/disconnect cleanup, confirmation and persistence across restart. It does not check real client connections, clickable chat rendering, visible particles or real player movement; those still require an in-game test. No testing framework is installed and the verification mod is never included in the release JAR.
 
 #### Updating from 26.2 or 26.3
-Back up your world and the entire server `config/` directory before upgrading Minecraft. LumenGPS **1.2.1** targets **26.4.1**; replace the old mod and Fabric API JARs rather than keeping duplicate versions. The existing `config/lumengps.json`, `config/lumengps/waypoints/<uuid>.json` and `config/lumengps/server_waypoints.json` paths and JSON format are unchanged. Test on a copy first; do not open an upgraded world in an older Minecraft version.
+Back up your world and the entire server `config/` directory before upgrading Minecraft. LumenGPS **1.3.0** targets **26.4.1**; replace the old mod and Fabric API JARs rather than keeping duplicate versions. The existing `config/lumengps.json`, `config/lumengps/waypoints/<uuid>.json` and `config/lumengps/server_waypoints.json` paths and JSON format are unchanged. Test on a copy first; do not open an upgraded world in an older Minecraft version.
 
 ---
 
@@ -112,14 +114,15 @@ Como é um mod puramente **server-side**, **os jogadores não precisam instalar 
 ### 🌟 Funcionalidades
 
 - **Totalmente Server-Side:** Não requer mod no cliente! Os jogadores conseguem ver a trilha brilhante e usar todos os comandos usando o cliente vanilla do Minecraft.
-- **Pathfinding em Chunks Offline:** Calcula caminhos mesmo em chunks descarregados ou não explorados lendo diretamente os arquivos de região `.mca` do disco do servidor de forma assíncrona.
-- **Navegação visual (Trilha Brilhante):** Partículas guiam você pelo caminho correto, contornando obstáculos, descendo precipícios e subindo blocos.
+- **Terreno:** O GPS usa cópias dos chunks carregados e lê os já salvos em segundo plano. Se uma rota curta ou um voo precisar de uma linha aérea, o chat avisa que ela indica apenas a direção e pode atravessar perigos.
+- **Subidas e descidas:** O modo inteligente dá preferência a descidas graduais e evita saltos desnecessários. A rota ainda pode incluir quedas de até três blocos. O HUD indica quanto o destino está acima (↑) ou abaixo (↓). A pé, o GPS só anuncia a chegada dentro do raio de sete blocos quando a diferença de altura é de até 1,5 bloco.
 - **Waypoints do Servidor (Globais):** Operadores (OPs) podem registrar pontos globais (como `/spawn`, `/vila`) que qualquer jogador pode visualizar e navegar.
 - **Prompts Interativos (Sem Emotes & Seguros):** Ações clicáveis no chat com confirmação de sobrescrita, confirmação de exclusão e resolução inteligente de conflitos quando um waypoint pessoal e um do servidor possuem o mesmo nome.
 - **Pathfinding A\* otimizado:** Roda em Virtual Threads com limite aumentado (400k nós) e tempo limite de 8 segundos, garantindo que a thread principal do servidor **nunca trave**.
-- **Fallback e Extensão Aérea:** Gera uma linha reta elevada se o A* falhar, ou estende um caminho terrestre parcial com uma linha reta aérea para guiar você até o destino final.
+- **Exploração a pé:** No modo inteligente, caminhadas longas usam trechos terrestres de cerca de 64 blocos. A até 24 blocos do fim de cada trecho, o GPS pode calcular o próximo com o terreno recém-explorado. Ele mantém o destino original no HUD, não força o carregamento de chunks e avisa quando não encontra como avançar.
+- **Orientação a pé:** A seta dourada mostra a direção do próximo trecho em relação à câmera. A seta branca com a altura indica o desnível até o destino. Veja [como testar no seu PC](docs/teste-a-pe.md).
 - **Armazenamento Persistente:** Waypoints salvos em formato JSON por jogador e por servidor na pasta `config` do servidor.
-- **Limpeza automática de rota:** A trilha desaparece gradativamente atrás de você à medida que você caminha.
+- **Limpeza automática de rota:** A trilha desaparece atrás de você enquanto caminha. Se você pular um ponto numa curva, o GPS pode retomar a trilha logo adiante, no mesmo nível.
 
 ### Travessia assistida entre dimensões (1.2.0, opcional)
 
@@ -137,6 +140,7 @@ Todos os comandos ficam sob a raiz `/gps`. O mod utiliza a API de comandos do Fa
 | `/gps add <nome>` | Salva a sua posição atual como um waypoint pessoal. |
 | `/gps addcord <nome> <coordenadas>` | Salva coordenadas específicas como um waypoint pessoal. |
 | `/gps list` | Lista waypoints pessoais e de servidor com botões clicáveis `[Ir]`, `[Compartilhar]` e `[Remover]` (OP para globais). |
+| `/gps follow <jogador>` | Recalcula a rota a cada cinco segundos para um jogador online na mesma dimensão. Desativar o rastreamento encerra as rotas de acompanhamento. |
 | `/gps go <nome> [escopo]` | Mostra a trilha de partículas até o waypoint. |
 | `/gps share <nome> [escopo]` | Compartilha o waypoint no chat público com botão `[Adicionar]`. |
 | `/gps remove <nome>` | Deleta um waypoint pessoal salvo (com confirmação). |
@@ -195,4 +199,4 @@ Depois de ler a [EULA do Minecraft](https://aka.ms/MinecraftEULA), execute:
 O script compila o JAR de distribuição e um mod separado somente de verificação, baixa o launcher oficial do servidor Fabric/API e executa duas vezes um servidor novo em `127.0.0.1:25585`. Mundo, configurações de teste e logs ficam em um novo diretório `build/verification/server-<id>/`; os processos encerram automaticamente. Verifica handlers com jogadores sintéticos, as dez chaves de configuração e seis comandos administrativos globais, negação a não-OP sem alteração em memória/arquivo, gravação/recarga por OP, menu de leitura, rotas assíncronas, recálculo temporizado de tracking, limpeza por dimensão/desconexão, confirmação e persistência após reiniciar. Não verifica conexões reais de clientes, renderização do chat clicável, partículas visíveis ou movimento de jogadores reais; esses pontos ainda exigem teste dentro do jogo. Nenhum framework de testes é instalado e o mod de verificação nunca integra o JAR de distribuição.
 
 #### Atualização a partir da 26.2 ou 26.3
-Faça backup do mundo e de toda a pasta `config/` do servidor antes de atualizar o Minecraft. O LumenGPS **1.2.1** tem como alvo **26.4.1**; substitua os JARs antigos do mod e Fabric API, sem manter versões duplicadas. Os caminhos e o formato JSON existentes de `config/lumengps.json`, `config/lumengps/waypoints/<uuid>.json` e `config/lumengps/server_waypoints.json` permanecem iguais. Teste primeiro em uma cópia; não abra um mundo atualizado em uma versão anterior do Minecraft.
+Faça backup do mundo e de toda a pasta `config/` do servidor antes de atualizar o Minecraft. O LumenGPS **1.3.0** tem como alvo **26.4.1**; substitua os JARs antigos do mod e Fabric API, sem manter versões duplicadas. Os caminhos e o formato JSON existentes de `config/lumengps.json`, `config/lumengps/waypoints/<uuid>.json` e `config/lumengps/server_waypoints.json` permanecem iguais. Teste primeiro em uma cópia; não abra um mundo atualizado em uma versão anterior do Minecraft.

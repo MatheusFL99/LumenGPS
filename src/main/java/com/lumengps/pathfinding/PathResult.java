@@ -7,10 +7,13 @@ import java.util.List;
  * Result of a pathfinding computation.
  *
  * @param points     Dense list of world-space Vec3 points along the route.
- * @param isFallback {@code true} when the route is a crow-fly straight line
- *                   (A* could not find a valid walkable path).
+ * @param isFallback whether the trail includes a straight aerial fallback.
+ * @param partial whether this is a verified walking leg that needs continuation.
  */
-public record PathResult(List<Vec3> points, boolean isFallback) {
+public record PathResult(List<Vec3> points, boolean isFallback, boolean partial) {
+    public PathResult(List<Vec3> points, boolean isFallback) {
+        this(points, isFallback, false);
+    }
 
     /** {@code true} when no route points are available at all. */
     public boolean isEmpty() {
